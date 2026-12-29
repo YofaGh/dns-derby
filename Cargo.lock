@@ -1303,10 +1303,13 @@ dependencies = [
  "dns-derby-core",
  "dns-derby-platform",
  "raw-window-handle",
+ "ring",
  "slint",
  "slint-build",
+ "tempfile",
  "tokio",
  "windows 0.101.0",
+ "windows-core 0.101.0",
  "winresource",
 ]
 

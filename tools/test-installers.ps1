@@ -49,7 +49,20 @@ $before = Get-RawPath 'Machine'
 & "$PSScriptRoot/../installer/build-msi.ps1" "$Dist/dns-derby" 'target/wix/old.msi' '0.0.1'
 Invoke-Msi '/i target\wix\old.msi'
 Assert (@(Get-Installed).DisplayVersion -eq '0.0.1') 'the old version is installed'
-Invoke-Msi "/i $Dist\dns-derby-x64.msi"
+# The way the window does it: it closes, the MSI replaces it and the new one opens.
+$env:TEST_MSI = "$(Resolve-Path $Dist)\dns-derby-x64.msi"
+$env:TEST_EXE = "$folder\dns-derby-gui.exe"
+# Not piped: the window keeps the pipe open, and PowerShell would wait for it forever.
+cargo test --locked --release -p dns-derby-gui -- --ignored installs_an_msi
+Assert ($LASTEXITCODE -eq 0) 'the update starts'
+$window = $null
+for ($i = 0; $i -lt 90 -and -not $window; $i++) {
+    Start-Sleep 1
+    $window = Get-Process dns-derby-gui -ErrorAction SilentlyContinue | Where-Object Path -EQ $env:TEST_EXE
+}
+Assert ([bool]$window) 'the window opens after the update'
+$window | Stop-Process
+$window | Wait-Process
 $installed = @(Get-Installed)
 Assert ($installed.Count -eq 1 -and $installed[0].DisplayVersion -ne '0.0.1') 'the upgrade replaced the old version'
 Assert-Works $folder 'Machine' $menu

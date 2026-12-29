@@ -3,10 +3,13 @@
 
 mod instance;
 mod titlebar;
+mod update;
 
 use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use dns_derby_core::model::{DnsChange, Item, Model, Network, apply_change};
@@ -23,15 +26,68 @@ use tokio::runtime::Runtime;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::task::AbortHandle;
 
+use update::Kind;
+
 slint::include_modules!();
 
 const THEMES: [ThemeChoice; 3] = [ThemeChoice::Auto, ThemeChoice::Light, ThemeChoice::Dark];
 const ACCENTS: [Accent; 5] = [Accent::Sunset, Accent::Rose, Accent::Violet, Accent::Ocean, Accent::Forest];
 
 enum Msg {
-    Test { run: u64, event: Event },
+    Test {
+        run: u64,
+        event: Event,
+    },
     Network(Option<Network>),
     Changed(Result<(), ChangeError>, Option<Network>),
+    Checked(Result<Option<String>, String>),
+    /// How far a download is, and its end. The number tells a cancelled one apart.
+    Loading(u64, f32),
+    Loaded(u64, Result<(), String>),
+}
+
+/// What is known about a newer version. The first text is its number.
+#[derive(Default)]
+enum Update {
+    #[default]
+    Unchecked,
+    Checking,
+    Newest,
+    Unknown(String),
+    Found(String),
+    Loading(String, f32),
+    Broken(String, String),
+}
+
+impl Update {
+    fn version(&self) -> Option<&str> {
+        match self {
+            Self::Found(version) | Self::Loading(version, _) | Self::Broken(version, _) => Some(version),
+            _ => None,
+        }
+    }
+
+    fn text(&self) -> String {
+        match self {
+            Self::Unchecked => String::new(),
+            Self::Checking => "Looking for a newer version".into(),
+            Self::Newest => "You have the newest version".into(),
+            Self::Unknown(why) => format!("Couldn't check: {why}"),
+            Self::Found(version) => format!("DNS Derby {version} is out"),
+            Self::Loading(version, done) => format!("Downloading DNS Derby {version}, {:.0}%", done * 100.0),
+            Self::Broken(_, why) => format!("The update failed: {why}"),
+        }
+    }
+
+    fn button(&self, kind: Kind) -> &'static str {
+        match self {
+            Self::Found(_) | Self::Broken(..) if kind == Kind::OwnBuild => "Open download page",
+            Self::Found(_) => "Install now",
+            Self::Broken(..) => "Try again",
+            Self::Loading(..) => "Cancel",
+            _ => "Check now",
+        }
+    }
 }
 
 struct App {
@@ -43,6 +99,11 @@ struct App {
     busy: Option<DnsChange>,
     note: String,
     note_bad: bool,
+    update: Update,
+    /// "Later" was chosen, so don't ask again until the next start.
+    later: bool,
+    download: u64,
+    stop_download: Arc<AtomicBool>,
     runtime: Runtime,
     tx: UnboundedSender<Msg>,
 }
@@ -53,7 +114,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         std::process::exit(code);
     }
     // After the line above: the copy that changes the DNS runs next to the window.
-    let Some(instance) = instance::Instance::claim(platform::APP_NAME) else { return Ok(()) };
+    // After an update the old window may still be closing, so give it a moment.
+    let mut tries = if args.iter().any(|a| a == update::UPDATED) { 40 } else { 0 };
+    let instance = loop {
+        match instance::Instance::claim(platform::APP_NAME) {
+            Some(instance) => break instance,
+            None if tries > 0 => std::thread::sleep(Duration::from_millis(250)),
+            None => return Ok(()),
+        }
+        tries -= 1;
+    };
     let ui = AppWindow::new()?;
     let store = ServerStore::open_default()?;
     let (tx, mut messages) = unbounded_channel();
@@ -66,6 +136,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         busy: None,
         note: String::new(),
         note_bad: false,
+        update: Update::default(),
+        later: false,
+        download: 0,
+        stop_download: Arc::default(),
         runtime: Runtime::new()?,
         tx,
     };
@@ -73,6 +147,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         Ok(servers) => app.model.servers = servers,
         Err(e) => app.say(e.to_string(), true),
     }
+    app.look_for_update(app.settings.check_updates);
+    ui.set_version(update::VERSION.into());
     ui.set_rows(ModelRc::from(app.rows.clone()));
     ui.set_address(presets()[0].1.into());
     let games: Vec<SharedString> = presets().iter().map(|(name, _)| (*name).into()).collect();
@@ -132,7 +208,81 @@ impl App {
                     Err(e) => self.say(e.to_string(), e != ChangeError::Declined),
                 }
             }
+            Msg::Checked(Ok(Some(version))) => self.update = Update::Found(version),
+            Msg::Checked(Ok(None)) => self.update = Update::Newest,
+            Msg::Checked(Err(why)) => self.update = Update::Unknown(why),
+            Msg::Loading(download, part) if download == self.download => {
+                if let Update::Loading(_, done) = &mut self.update {
+                    *done = part;
+                }
+            }
+            Msg::Loaded(download, result) if download == self.download => {
+                let Some(version) = self.update.version().map(str::to_owned) else { return };
+                match result.and_then(|()| update::install().map_err(|e| e.to_string())) {
+                    Ok(()) => {
+                        let _ = slint::quit_event_loop();
+                    }
+                    Err(why) => self.update = Update::Broken(version, why),
+                }
+            }
+            Msg::Loading(..) | Msg::Loaded(..) => {}
         }
+    }
+
+    /// Clears what the last update left behind, and then looks for a newer version if `check`.
+    fn look_for_update(&mut self, check: bool) {
+        if check {
+            (self.update, self.later) = (Update::Checking, false);
+        }
+        let tx = self.tx.clone();
+        self.runtime.spawn_blocking(move || {
+            update::tidy();
+            if check {
+                let _ = tx.send(Msg::Checked(update::check()));
+            }
+        });
+    }
+
+    /// The update button: check, install or cancel, whichever it says.
+    fn update_action(&mut self) {
+        let version = match &self.update {
+            Update::Checking => return,
+            Update::Loading(version, _) => {
+                self.stop_download.store(true, Ordering::Relaxed);
+                self.download += 1;
+                self.update = Update::Found(version.clone());
+                return;
+            }
+            Update::Found(_) | Update::Broken(..) if update::kind() == Kind::OwnBuild => {
+                return update::open_page();
+            }
+            Update::Found(version) | Update::Broken(version, _) => version.clone(),
+            _ => return self.look_for_update(true),
+        };
+        // Installing closes the window, and a download would spoil the pings.
+        if self.model.running() || self.busy.is_some() {
+            return;
+        }
+        self.download += 1;
+        self.stop_download = Arc::default();
+        self.update = Update::Loading(version.clone(), 0.0);
+        let (download, stop, tx) = (self.download, self.stop_download.clone(), self.tx.clone());
+        self.runtime.spawn_blocking(move || {
+            let result = update::fetch(&version, |part| {
+                let _ = tx.send(Msg::Loading(download, part));
+                !stop.load(Ordering::Relaxed)
+            });
+            let _ = tx.send(Msg::Loaded(download, result));
+        });
+    }
+
+    /// Nothing else may start during an update. Says so if there is one.
+    fn updating(&mut self) -> bool {
+        let updating = matches!(self.update, Update::Loading(..));
+        if updating {
+            self.say("Wait for the update or cancel it first", true);
+        }
+        updating
     }
 
     fn stop_test(&mut self) {
@@ -143,6 +293,9 @@ impl App {
 
     fn start_test(&mut self, address: &str) {
         self.note.clear();
+        if self.updating() {
+            return;
+        }
         if !self.model.servers.iter().any(|s| s.enabled) {
             return self.say("Turn on at least one DNS first", true);
         }
@@ -172,6 +325,9 @@ impl App {
             return;
         }
         self.note.clear();
+        if self.updating() {
+            return;
+        }
         let change = match self.model.change(&what) {
             Ok(change) => change,
             Err(why) => return self.say(why, true),
@@ -239,6 +395,12 @@ impl App {
         ui.set_note(self.note.as_str().into());
         ui.set_note_bad(self.note_bad);
         ui.set_busy(self.busy.is_some());
+        ui.set_update_text(self.update.text().into());
+        ui.set_update_button(self.update.button(update::kind()).into());
+        ui.set_update_offered(self.update.version().is_some());
+        ui.set_update_loading(matches!(self.update, Update::Loading(..)));
+        ui.set_update_later(self.later);
+        ui.set_check_updates(self.settings.check_updates);
         let network = self.model.network.as_ref();
         ui.set_adapter(network.map(|n| format!("{} uses", n.adapter.name)).unwrap_or_default().into());
         ui.set_in_use(self.model.in_use_text().into());
@@ -413,6 +575,12 @@ fn wire_actions(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(on_use, |app, _ui, name| app.change_dns(DnsChange::Use(name.into())));
     on!(on_restore, |app, _ui| app.change_dns(DnsChange::Restore));
     on!(on_automate, |app, _ui| app.change_dns(DnsChange::Automatic));
+    on!(on_update_action, |app, _ui| app.update_action());
+    on!(on_postpone_update, |app, _ui| app.later = true);
+    on!(on_flip_check_updates, |app, ui| {
+        let settings = Settings { check_updates: !app.settings.check_updates, ..app.settings };
+        app.restyle(&ui, settings);
+    });
     on!(on_switched, |app, _ui, name| app.switch(&name));
     on!(on_edit, |app, ui, name| match app.model.editable(&name) {
         Ok(()) => open_dialog(&ui, app.model.servers.iter().find(|s| s.name == name.as_str())),

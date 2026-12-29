@@ -6,7 +6,9 @@
            Manufacturer="YofaGh" UpgradeCode="C8816A78-61D7-496A-BA3E-BABD4940DA69">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64"
              Description="DNS Derby" />
-    <MajorUpgrade DowngradeErrorMessage="A newer version of DNS Derby is already installed." />
+    <!-- The same version counts too: 0.2.0 replaces its test version 0.2.0-rc.1. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of DNS Derby is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <Icon Id="AppIcon.ico" SourceFile="crates\gui\ui\icon.ico" />

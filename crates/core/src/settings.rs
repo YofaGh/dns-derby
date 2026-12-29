@@ -1,4 +1,4 @@
-//! The look, shared by the TUI and GUI.
+//! The look, shared by the TUI and GUI, and whether the window looks for updates.
 
 use std::path::{Path, PathBuf};
 use std::{fs, io};
@@ -26,11 +26,18 @@ pub enum Accent {
     Forest,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub theme: Theme,
     pub accent: Accent,
+    pub check_updates: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { theme: Theme::default(), accent: Accent::default(), check_updates: true }
+    }
 }
 
 impl Settings {
@@ -107,9 +114,12 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("new").join("settings.json");
         assert_eq!(Settings::load_from(&path), Settings::default());
-        let mine = Settings { theme: Theme::Light, accent: Accent::Ocean };
+        let mine = Settings { theme: Theme::Light, accent: Accent::Ocean, check_updates: false };
         mine.save_to(&path).unwrap();
         assert_eq!(Settings::load_from(&path), mine);
+        // Written before there were updates.
+        fs::write(&path, r#"{"theme":"light"}"#).unwrap();
+        assert!(Settings::load_from(&path).check_updates);
         fs::write(&path, "{oops").unwrap();
         assert_eq!(Settings::load_from(&path), Settings::default());
     }

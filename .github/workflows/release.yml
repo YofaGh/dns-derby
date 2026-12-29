@@ -22,6 +22,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --locked --workspace
       - run: cargo build --locked --release --workspace
+        env:
+          # Only these copies replace themselves with a newer release.
+          DNS_DERBY_OFFICIAL: "1"
       - run: ./tools/package.ps1 target/release dist
       - run: ./tools/test-installers.ps1 dist
       - uses: actions/upload-artifact@v7

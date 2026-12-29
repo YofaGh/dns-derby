@@ -36,12 +36,12 @@ Same three ways as VKS:
 - Needs the owner: creating the GitHub repository and the first push.
 - Done when: a test tag produces a release whose files install and run.
 
-## 6. Auto-update
-- Port VKS `update.rs`: check GitHub 5 seconds after start, download, check the SHA-256, then ask Install now or Later. MSI installs update through the MSI, others swap the exe. Own builds only show a notice.
-- Settings: "Check for updates automatically" and a button. The TUI and CLI are updated with the MSI and don't check by themselves.
-- No update while a test or a DNS change is running.
-- The privacy text in the app and README must mention the check.
-- Done when: a real older release updates itself to a newer one, for the MSI and for the single exe, and a damaged download is refused.
+## 6. Auto-update (done)
+- When the window opens, it reads `version.txt` of the newest release (`crates/gui/src/update.rs`). Not GitHub's API, which allows 60 questions an hour per address: too few when many people share a VPN.
+- It asks first and downloads after "Install now", so a download never spoils a test. The SHA-256 is checked. MSI installs update through the MSI, others swap all programs in the folder. Own builds only open the download page.
+- Settings: a switch and "Check now". The TUI and CLI are updated along with the window and don't check by themselves.
+- No update while a test or a DNS change is running, and no test while an update downloads.
+- Checked: a real swap from a local copy of a release, a damaged download, and in CI an MSI upgrade started by the update code. Not yet: an update from GitHub itself, which needs two full releases.
 
 ## 7. README
 Last, because it shows the final name, look and install commands. Same shape as VKS: banner, badges, one-paragraph pitch, light and dark screenshot, features, install, quick start, "How it decides" table, limits, settings and updates, build, releasing, license. Keep the part on what DNS can't do for games. The screenshots show a real test with the VPN off.

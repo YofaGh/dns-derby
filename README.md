@@ -63,6 +63,8 @@ Pick one. All three contain the window, the terminal version and the command lin
 
 The installer and the one command add a Start menu entry, and make `dns-derby` and `dns-derby-tui` work in every new terminal.
 
+When a new version is out, the window offers to install it. That also updates the terminal version and the command line.
+
 The downloads aren't signed, so Windows SmartScreen may warn you. You can compare a file with its `.sha256` using `Get-FileHash`. The one command does that for you.
 
 With the one command and the portable version, the programs are in a folder that other programs you run can change, and setting a DNS asks for admin rights for them. If that worries you, use the installer: it puts them in Program Files, which is protected.
@@ -83,7 +85,7 @@ Install [Rust](https://rustup.rs) and run `cargo build --release`. The programs 
 
 ## Privacy
 
-DNS Derby has no accounts, ads or tracking. A test sends the name you typed to the DNS servers that are switched on and to your current one, and pings the servers they answer with, or connects to them when that is needed to check them. It also asks 192.0.2.1, an address that nobody owns, to notice a VPN that fakes answers. Your own DNS entries and settings stay in `%APPDATA%\dns-derby`, and the backup for undoing in `%ProgramData%\dns-derby`.
+DNS Derby has no accounts, ads or tracking. A test sends the name you typed to the DNS servers that are switched on and to your current one, and pings the servers they answer with, or connects to them when that is needed to check them. It also asks 192.0.2.1, an address that nobody owns, to notice a VPN that fakes answers. When the window opens, it asks GitHub for the number of the newest version, and downloads it only if you choose **Install now**. You can turn that check off in the settings. Your own DNS entries and settings stay in `%APPDATA%\dns-derby`, and the backup for undoing in `%ProgramData%\dns-derby`.
 
 ## License
 

@@ -17,6 +17,8 @@ Compress-Archive "$folder/*" $zip -Force
 # An MSI version is only numbers, so 0.1.0-rc.1 becomes 0.1.0.
 & "$PSScriptRoot/../installer/build-msi.ps1" $folder $msi ($version -replace '-.*')
 Copy-Item installer/install.ps1 $Out
+# What the window looks at to find a newer version.
+$version | Out-File "$Out/version.txt" -Encoding ascii
 foreach ($file in $zip, $msi) {
     (Get-FileHash $file).Hash.ToLower() + "  $(Split-Path $file -Leaf)`n" | Out-File "$file.sha256" -Encoding ascii -NoNewline
 }
