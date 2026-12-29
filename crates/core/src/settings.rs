@@ -59,7 +59,7 @@ fn path() -> Option<PathBuf> {
     Some(directories::BaseDirs::new()?.config_dir().join(APP_NAME).join("settings.json"))
 }
 
-/// Colours as 0xAARRGGBB, from the approved mockup.
+/// Colours as 0xAARRGGBB.
 #[derive(Debug, Clone, Copy)]
 pub struct Palette {
     pub bg: u32,

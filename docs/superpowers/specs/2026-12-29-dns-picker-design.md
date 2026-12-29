@@ -165,14 +165,14 @@ Verdicts, first match wins (my call):
 
 ## The three programs
 
-The look is defined by the approved mockup: `mockup-b/index.html`, https://claude.ai/artifact/WHG1P1a4MWMy9LENe7bzMQ.
+The look is defined by the approved mockup: https://claude.ai/artifact/WHG1P1a4MWMy9LENe7bzMQ.
 Its numbers are examples. A gradient header holds the title bar, address and verdict, above a plain two-column
 DNS list. The window is 800 x 500. Fonts are Figtree, with Unbounded for the verdict (both OFL, bundled).
-`mockup/index.html` is an earlier, rejected look.
+The HTML mockups were removed once the window was built. They are in the Git history, up to commit 88762d4.
 
 **Accent color (owner's requirement).** Sunset (default), Rose, Violet, Ocean or Forest. An accent recolors the
 whole theme, header included, in light and dark. It is remembered and shared by the GUI and TUI. The exact
-colors are the `data-accent` blocks in the mockup.
+colors are in `crates/core/src/settings.rs`.
 
 **GUI**
 
