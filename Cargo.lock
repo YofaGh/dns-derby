@@ -1271,7 +1271,7 @@ dependencies = [
 
 [[package]]
 name = "dns-derby-cli"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "clap",
  "dns-derby-core",
@@ -1282,7 +1282,7 @@ dependencies = [
 
 [[package]]
 name = "dns-derby-core"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "directories",
  "dns-derby-platform",
@@ -1298,7 +1298,7 @@ dependencies = [
 
 [[package]]
 name = "dns-derby-gui"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "dns-derby-core",
  "dns-derby-platform",
@@ -1312,7 +1312,7 @@ dependencies = [
 
 [[package]]
 name = "dns-derby-platform"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1321,7 +1321,7 @@ dependencies = [
 
 [[package]]
 name = "dns-derby-tui"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "dns-derby-core",
  "dns-derby-platform",
