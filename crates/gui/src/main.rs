@@ -294,10 +294,13 @@ fn words(model: &Model, report: Option<&Report>) -> (String, String) {
             0.0 => "Looking up the address".into(),
             done => format!("{:.0}% done", done * 100.0),
         };
-        return (format!("Testing {count} DNS"), detail);
+        return (format!("Testing {count} DNS servers"), detail);
     }
     let Some(report) = report else {
-        return ("Ready to test".into(), "Your DNS settings don't change during a test".into());
+        return (
+            "Find the best DNS for this address".into(),
+            "Your DNS settings don't change during a test".into(),
+        );
     };
     let (title, detail) = explain(report);
     // The heading already says these.

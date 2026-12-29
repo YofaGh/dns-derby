@@ -83,7 +83,7 @@ export component TextButton inherits Pressable {
     in property <bool> primary;
     in property <image> icon;
     in property <length> pad: 16px;
-    in property <length> text-size: 15px;
+    in property <length> text-size: 14px;
     in property <color> text-color: Theme.ink;
     label: text;
     height: 36px;
@@ -92,9 +92,9 @@ export component TextButton inherits Pressable {
     background: primary ? Theme.button.with-alpha(root.hovered ? 0.9 : 1) : root.hovered ? Theme.press : Theme.hover;
     min-width: row.min-width;
     row := HorizontalLayout {
-        padding-left: icon.width > 0 ? 10px : pad;
+        padding-left: icon.width > 0 ? 8px : pad;
         padding-right: pad;
-        spacing: 6px;
+        spacing: 8px;
         alignment: center;
         if icon.width > 0: Icon {
             source: icon;
@@ -112,8 +112,7 @@ export component TextButton inherits Pressable {
 
 export component SmallButton inherits TextButton {
     height: 32px;
-    pad: 14px;
-    text-size: 14px;
+    pad: 12px;
 }
 
 export component IconButton inherits Pressable {
