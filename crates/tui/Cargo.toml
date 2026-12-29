@@ -1,0 +1,12 @@
+[package]
+name = "dnspick-tui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+dnspick-core.workspace = true
+dnspick-platform.workspace = true
+ratatui = "0.30"
+tokio.workspace = true

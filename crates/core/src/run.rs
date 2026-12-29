@@ -15,7 +15,7 @@ use tokio::time::{MissedTickBehavior, interval};
 
 use crate::lookup::{Lookup, Reply, lookup, query};
 use crate::rank::{
-    Answer, Link, NoVerdict, Ranking, Row, Verdict, combine_ips, mark_overlap, median, needs_confirming, rank,
+    Answer, Link, NoVerdict, Ranking, Row, combine_ips, mark_overlap, median, needs_confirming, rank,
 };
 use crate::servers::{CURRENT, DnsServer};
 use crate::target::{Host, Scheme, Target};
@@ -55,6 +55,8 @@ pub enum Event {
         row: usize,
         reply_ms: Option<f64>,
     },
+    /// How many `Pinged` events will follow.
+    Pinging(usize),
     Pinged {
         row: usize,
         ms: Option<f64>,
@@ -107,6 +109,7 @@ pub async fn run_test(target: Target, servers: Vec<DnsServer>, tx: UnboundedSend
     let owners: Arc<HashMap<IpAddr, Vec<usize>>> = Arc::new(
         ips.iter().map(|ip| (*ip, (0..rows.len()).filter(|&r| rows[r].ips.contains(ip)).collect())).collect(),
     );
+    send(Event::Pinging(owners.values().map(Vec::len).sum::<usize>() * PINGS));
     let pings = for_each_ip(ips.clone(), |ip| {
         let (tx, owners) = (tx.clone(), owners.clone());
         ping_many(ip, move |ms| {
@@ -145,68 +148,6 @@ pub async fn run_test(target: Target, servers: Vec<DnsServer>, tx: UnboundedSend
         through_tunnel,
         ip_link: None,
     }));
-}
-
-/// The verdict for only the rows named in `active`, without testing again.
-pub fn rerank(report: &Report, active: &[String]) -> Ranking {
-    if report.ip_link.is_some() || report.rows.is_empty() {
-        return report.ranking.clone();
-    }
-    let (kept, mut left_out): (Vec<usize>, Vec<usize>) =
-        (0..report.rows.len()).partition(|&i| active.contains(&report.rows[i].name));
-    let rows: Vec<Row> = kept.iter().map(|&i| report.rows[i].clone()).collect();
-    let mut ranking = rank(&rows, report.interception.is_some());
-    ranking.order = ranking.order.iter().map(|&i| kept[i]).collect();
-    ranking.order.append(&mut left_out);
-    ranking.verdict = match ranking.verdict {
-        Verdict::Best(i) => Verdict::Best(kept[i]),
-        Verdict::ReplyOnly { quickest } => Verdict::ReplyOnly { quickest: kept[quickest] },
-        Verdict::NoRealDifference { quickest } => Verdict::NoRealDifference { quickest: kept[quickest] },
-        same @ (Verdict::None(_) | Verdict::KeepCurrent) => same,
-    };
-    ranking
-}
-
-/// The result in words, the same in every program.
-pub fn verdict_text(report: &Report) -> String {
-    let (target, name) = (&report.target, |i: usize| &report.rows[i].name);
-    match report.ranking.verdict {
-        Verdict::Best(i) => {
-            let broken = report.rows.iter().any(|r| r.is_current && r.answer != Answer::Ok);
-            let note = if broken { " Your current DNS gave no usable answer." } else { "" };
-            format!("Best for {target}: {}.{note}", name(i))
-        }
-        Verdict::KeepCurrent => {
-            format!("Keep your current DNS. Nothing else gives you a better connection to {target}.")
-        }
-        Verdict::NoRealDifference { quickest } => format!(
-            "No real difference for {target}. Your connection is as good as with any other DNS. {} only answers \
-             lookups quicker.",
-            name(quickest)
-        ),
-        Verdict::ReplyOnly { quickest } => format!(
-            "We couldn't compare the connection, because {target} doesn't answer ping or connections. {} answers \
-             lookups quickest.",
-            name(quickest)
-        ),
-        Verdict::None(NoVerdict::Intercepted) => match report.interception {
-            Some(Interception::Vpn) => {
-                "A VPN is answering instead of the DNS servers, so these numbers aren't real. Turn it off and test again."
-            }
-            _ => "Something in your network is answering instead of the DNS servers, so these numbers aren't real.",
-        }
-        .into(),
-        Verdict::None(NoVerdict::IpAddress) => {
-            format!("DNS doesn't apply to an IP address. {target} is reached directly, whichever DNS you use.")
-        }
-        Verdict::None(NoVerdict::NameNotFound) => format!("{target} doesn't exist. Check the spelling."),
-        Verdict::None(NoVerdict::NoDnsReachable) => {
-            "We couldn't reach any DNS server. Check your internet connection.".into()
-        }
-        Verdict::None(NoVerdict::NothingUsable) => {
-            format!("No DNS server gave a usable address for {target}. It may be blocked or offline.")
-        }
-    }
 }
 
 /// Whether something on the way answers in place of the real servers.
@@ -451,75 +392,5 @@ mod tests {
         }
         assert_eq!(interception(true, false, true), Some(Interception::Vpn));
         assert_eq!(interception(false, true, false), Some(Interception::Network));
-    }
-
-    fn report(rows: &[(&str, f64)]) -> Report {
-        let rows: Vec<Row> = rows
-            .iter()
-            .map(|(name, ping)| Row {
-                name: (*name).into(),
-                is_current: false,
-                answer: Answer::Ok,
-                ips: vec![],
-                reply_ms: Some(10.0),
-                lookup_fail_pct: 0.0,
-                ping: Some(Link { loss_pct: 0.0, latency_ms: *ping }),
-                tcp: None,
-                different_servers: false,
-                samples: vec![],
-            })
-            .collect();
-        let ranking = rank(&rows, false);
-        Report { target: "x".into(), rows, ranking, interception: None, through_tunnel: false, ip_link: None }
-    }
-
-    #[test]
-    fn reranks_without_switched_off_rows() {
-        let report = report(&[("A", 20.0), ("B", 90.0), ("C", 50.0)]);
-        let ranking = rerank(&report, &["B".into(), "C".into()]);
-        assert_eq!((ranking.verdict, ranking.order, ranking.top), (Verdict::Best(2), vec![2, 1, 0], 1));
-        let all = rerank(&report, &["A".into(), "B".into(), "C".into()]);
-        assert_eq!(all, report.ranking);
-    }
-
-    fn text(verdict: Verdict, change: impl FnOnce(&mut Report)) -> String {
-        let mut report = report(&[("A", 20.0), ("B", 90.0)]);
-        report.ranking.verdict = verdict;
-        change(&mut report);
-        verdict_text(&report)
-    }
-
-    #[test]
-    fn says_the_verdict() {
-        let plain = |v| text(v, |_| {});
-        assert_eq!(plain(Verdict::Best(0)), "Best for x: A.");
-        assert!(plain(Verdict::KeepCurrent).contains("Keep your current DNS"));
-        let same = plain(Verdict::NoRealDifference { quickest: 1 });
-        assert!(same.contains("No real difference") && same.contains('B'), "{same}");
-        let reply_only = plain(Verdict::ReplyOnly { quickest: 1 });
-        assert!(reply_only.contains("couldn't compare the connection") && reply_only.contains('B'));
-        assert!(!reply_only.to_lowercase().contains("best"));
-        let none = |why| plain(Verdict::None(why));
-        assert!(none(NoVerdict::IpAddress).contains("DNS doesn't apply to an IP address"));
-        assert!(none(NoVerdict::NameNotFound).contains("doesn't exist"));
-        assert!(none(NoVerdict::NoDnsReachable).contains("couldn't reach any DNS server"));
-        assert!(!none(NoVerdict::NothingUsable).is_empty());
-    }
-
-    #[test]
-    fn says_when_the_current_dns_is_broken() {
-        let broken = text(Verdict::Best(0), |r| {
-            r.rows[1].is_current = true;
-            r.rows[1].answer = Answer::Blocked;
-        });
-        assert!(broken.contains("Your current DNS gave no usable answer"), "{broken}");
-    }
-
-    #[test]
-    fn says_who_intercepts() {
-        let by = |who| text(Verdict::None(NoVerdict::Intercepted), |r| r.interception = Some(who));
-        assert!(by(Interception::Vpn).contains("VPN"));
-        let network = by(Interception::Network);
-        assert!(network.contains("your network") && !network.contains("VPN"), "{network}");
     }
 }

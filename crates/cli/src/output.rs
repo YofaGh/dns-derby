@@ -1,5 +1,6 @@
-use dnspick_core::rank::{Answer, Metric, Row, Verdict};
+use dnspick_core::rank::{Metric, Row, Verdict};
 use dnspick_core::run::Report;
+use dnspick_core::verdict::{millis, percent};
 
 /// 3 when no verdict was possible, so scripts can tell it from success and from errors.
 pub fn exit_code(report: &Report) -> u8 {
@@ -12,12 +13,13 @@ pub fn table(report: &Report) -> String {
     let mut lines = vec![["DNS", "Reply", link, "Loss", "Note"].map(String::from)];
     lines.extend(report.ranking.order.iter().map(|&i| {
         let row = &report.rows[i];
-        let link = if by_tcp { row.tcp } else { row.ping };
+        let link = report.link(row);
+        let ms = |ms: Option<f64>| ms.map_or("can't measure".into(), millis);
         [
             row.name.clone(),
-            millis(row.reply_ms),
-            millis(link.map(|l| l.latency_ms)),
-            link.map_or("-".into(), |l| format!("{}%", (l.loss_pct * 10.0).round() / 10.0)),
+            ms(row.reply_ms),
+            ms(link.map(|l| l.latency_ms)),
+            link.map_or("-".into(), |l| percent(l.loss_pct)),
             note(row, report.ranking.verdict == Verdict::Best(i)),
         ]
     }));
@@ -30,24 +32,13 @@ pub fn table(report: &Report) -> String {
     lines.iter().map(print).collect::<Vec<_>>().join("\n")
 }
 
-pub fn millis(ms: Option<f64>) -> String {
-    ms.map_or("can't measure".into(), |ms| format!("{ms:.0} ms"))
-}
-
 fn note(row: &Row, best: bool) -> String {
-    let answer = match row.answer {
-        Answer::Ok => "",
-        Answer::Unconfirmed => "unconfirmed address",
-        Answer::Blocked => "blocked or invalid",
-        Answer::NotFound => "address not found",
-        Answer::NoReply => "no reply",
-        Answer::Unreachable => "address doesn't respond",
-    };
+    let problem = row.answer.problem().unwrap_or_default();
     let different = "sends you to different servers (a nearby one, or a proxy)";
     [
         (best, "best"),
         (row.is_current, "current"),
-        (!answer.is_empty(), answer),
+        (!problem.is_empty(), problem),
         (row.different_servers, different),
     ]
     .iter()
@@ -62,6 +53,7 @@ mod tests {
     use dnspick_core::rank::{Link, NoVerdict, Ranking, rank};
 
     use super::*;
+    use dnspick_core::rank::Answer;
 
     fn row(name: &str, answer: Answer, ping: Option<f64>) -> Row {
         Row {

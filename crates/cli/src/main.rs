@@ -7,13 +7,15 @@ use std::net::IpAddr;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use dnspick_core::run::{Event, Report, in_use, run_test, verdict_text};
+use dnspick_core::model::{Model, Network};
+use dnspick_core::run::{Event, Report, run_test};
 use dnspick_core::servers::{DnsServer, ServerStore, StoreError};
 use dnspick_core::target::{Target, parse_target};
+use dnspick_core::verdict::verdict_text;
 use dnspick_platform::{self as platform, Adapter, Change, ChangeError};
 use tokio::sync::mpsc::unbounded_channel;
 
-use output::{exit_code, millis, table};
+use output::{exit_code, table};
 
 /// Finds the best DNS server for one address.
 ///
@@ -118,22 +120,17 @@ async fn run(command: Command) -> Result<u8, Box<dyn Error>> {
         }
         Command::List => {
             for s in store.all()? {
-                let ips: Vec<String> =
-                    s.v4.iter()
-                        .map(ToString::to_string)
-                        .chain(s.v6.iter().map(ToString::to_string))
-                        .collect();
-                println!("{:<4}{:<16}{}", if s.enabled { "on" } else { "off" }, s.name, ips.join(", "));
+                println!("{:<4}{:<16}{}", if s.enabled { "on" } else { "off" }, s.name, s.ips().join(", "));
             }
         }
-        Command::Add { name, ips } => store.add(entry(name, ips))?,
+        Command::Add { name, ips } => store.add(DnsServer::own(name, ips))?,
         Command::Edit { name, new_name, ips } => {
-            store.update(&name, entry(new_name.unwrap_or_else(|| name.clone()), ips))?;
+            store.update(&name, DnsServer::own(new_name.unwrap_or_else(|| name.clone()), ips))?;
         }
         Command::Remove { name } => store.remove(&name)?,
         Command::Enable { name } => store.set_enabled(&name, true)?,
         Command::Disable { name } => store.set_enabled(&name, false)?,
-        Command::Status => status(&store.all()?)?,
+        Command::Status => status(store.all()?)?,
         Command::Set { name, adapter } => {
             let all = store.all()?;
             let server = all.iter().find(|s| s.name.to_lowercase() == name.to_lowercase());
@@ -163,17 +160,6 @@ async fn run(command: Command) -> Result<u8, Box<dyn Error>> {
     Ok(0)
 }
 
-fn entry(name: String, ips: Vec<IpAddr>) -> DnsServer {
-    let mut server = DnsServer { name, v4: Vec::new(), v6: Vec::new(), builtin: false, enabled: true };
-    for ip in ips {
-        match ip {
-            IpAddr::V4(ip) => server.v4.push(ip),
-            IpAddr::V6(ip) => server.v6.push(ip),
-        }
-    }
-    server
-}
-
 async fn test(target: Target, servers: Vec<DnsServer>) -> Result<Report, Box<dyn Error>> {
     let (tx, mut events) = unbounded_channel();
     tokio::spawn(run_test(target, servers, tx));
@@ -184,7 +170,7 @@ async fn test(target: Target, servers: Vec<DnsServer>) -> Result<Report, Box<dyn
                 eprintln!("Testing {} DNS servers. This takes about 10 seconds...", names.len());
             }
             Event::Finished(report) => return Ok(report),
-            Event::LookedUp { .. } | Event::Pinged { .. } => {}
+            Event::LookedUp { .. } | Event::Pinging(_) | Event::Pinged { .. } => {}
         }
     }
     Err("The test stopped unexpectedly".into())
@@ -198,14 +184,6 @@ fn print_report(report: &Report) {
         println!("{}\n", table(report));
     }
     println!("{}", verdict_text(report));
-    if let Some(link) = report.ip_link {
-        let faked = if report.interception.is_some() {
-            " (not real: a VPN or your network is answering)"
-        } else {
-            ""
-        };
-        println!("Ping {}, loss {:.0}%{faked}", millis(Some(link.latency_ms)), link.loss_pct);
-    }
 }
 
 fn find_adapter(name: Option<String>) -> Result<Adapter, Box<dyn Error>> {
@@ -223,15 +201,11 @@ fn warn_about_vpn(changed_the_vpn: bool) {
     }
 }
 
-fn status(all: &[DnsServer]) -> Result<(), Box<dyn Error>> {
-    let adapter = platform::active_adapter()?;
-    let set = platform::configured_dns(&adapter.id)?;
-    let by_hand = [&set.v4, &set.v6].iter().any(|f| !f.servers.is_empty() || !f.profile.is_empty());
-    let effective = platform::effective_dns(&adapter.id)?;
-    let name = in_use(all, &effective).and_then(|(_, i)| i).map_or("not in the list", |i| &all[i].name);
-    let ips: Vec<String> = effective.iter().map(ToString::to_string).collect();
-    println!("Adapter  {}", adapter.name);
-    println!("DNS      {name}: {} ({})", ips.join(", "), if by_hand { "set by hand" } else { "automatic" });
+fn status(all: Vec<DnsServer>) -> Result<(), Box<dyn Error>> {
+    let network = Network::read()?;
+    let model = Model::new(all, Some(network.clone()));
+    println!("Adapter  {}", network.adapter.name);
+    println!("DNS      {}", model.in_use_text());
     let backups = platform::backups()?;
     let restorable: Vec<String> = platform::adapters()?
         .into_iter()
@@ -241,7 +215,7 @@ fn status(all: &[DnsServer]) -> Result<(), Box<dyn Error>> {
     if !restorable.is_empty() {
         println!("Restore  possible for {}", restorable.join(", "));
     }
-    if platform::route_uses_tunnel().unwrap_or(false) {
+    if network.tunnel {
         println!("VPN      on. It may use its own DNS instead");
     }
     Ok(())
@@ -262,7 +236,7 @@ mod tests {
     fn sorts_addresses_by_family() {
         let args = Args::try_parse_from(["dnspick", "add", "Mine", "1.2.3.4", "::1", "5.6.7.8"]).unwrap();
         let Command::Add { name, ips } = args.command else { panic!() };
-        let server = entry(name, ips);
+        let server = DnsServer::own(name, ips);
         assert_eq!((server.v4.len(), server.v6.len(), server.enabled), (2, 1, true));
     }
 

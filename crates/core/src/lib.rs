@@ -1,6 +1,9 @@
 pub mod lookup;
+pub mod model;
 pub mod rank;
 pub mod run;
 pub mod servers;
+pub mod settings;
 pub mod target;
+pub mod verdict;
 pub mod verify;

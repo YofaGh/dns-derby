@@ -1,6 +1,6 @@
 //! The DNS list: built-in servers, the user's own, and which ones are switched on.
 
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 use std::{fmt, fs, io};
 
@@ -17,6 +17,34 @@ pub struct DnsServer {
     pub v6: Vec<Ipv6Addr>,
     pub builtin: bool,
     pub enabled: bool,
+}
+
+impl DnsServer {
+    /// An entry of the user's own. The store checks it when it is saved.
+    pub fn own(name: impl Into<String>, ips: Vec<IpAddr>) -> Self {
+        let mut server =
+            Self { name: name.into(), v4: Vec::new(), v6: Vec::new(), builtin: false, enabled: true };
+        for ip in ips {
+            match ip {
+                IpAddr::V4(ip) => server.v4.push(ip),
+                IpAddr::V6(ip) => server.v6.push(ip),
+            }
+        }
+        server
+    }
+
+    /// The same from typed text.
+    pub fn typed<'a>(name: &str, ips: impl IntoIterator<Item = &'a str>) -> Result<Self, StoreError> {
+        let parse = |ip: &str| {
+            ip.parse().map_err(|_| StoreError::BadEntry(format!("\"{ip}\" isn't an IP address like 1.1.1.1")))
+        };
+        let ips = ips.into_iter().map(|ip| ip.trim().trim_end_matches(',')).filter(|ip| !ip.is_empty());
+        Ok(Self::own(name, ips.map(parse).collect::<Result<_, _>>()?))
+    }
+
+    pub fn ips(&self) -> Vec<String> {
+        self.v4.iter().map(ToString::to_string).chain(self.v6.iter().map(ToString::to_string)).collect()
+    }
 }
 
 // Addresses from each provider's own page, 2026-12-29. OpenDNS's IPv6 ones could not be confirmed there.
@@ -346,5 +374,12 @@ mod tests {
         assert!(matches!(store.all(), Err(StoreError::Damaged(_))));
         assert!(matches!(store.add(entry("Mine")), Err(StoreError::Damaged(_))));
         assert_eq!(std::fs::read(&path).unwrap(), b"{oops");
+    }
+
+    #[test]
+    fn reads_typed_entries() {
+        let s = DnsServer::typed("Mine", ["1.1.1.1,", " 2606::1 ", "", "1.0.0.1"]).unwrap();
+        assert_eq!(s.ips(), ["1.1.1.1", "1.0.0.1", "2606::1"]);
+        assert!(DnsServer::typed("Mine", ["1.1.1"]).unwrap_err().to_string().contains("1.1.1\""));
     }
 }
