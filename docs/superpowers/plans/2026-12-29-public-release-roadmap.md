@@ -29,7 +29,7 @@ Same three ways as VKS:
 - Risk to state in the README: in the one-command and portable installs, other programs of the same user can replace the exe that later asks for admin rights. The MSI doesn't have this.
 - Done when: install, upgrade and uninstall work on a clean Windows. CI does this on every push (`tools/test-installers.ps1`).
 
-## 5. CI and releases
+## 5. CI and releases (done, tried with v0.1.0-rc.1)
 - CI on every push and pull request: formatting, clippy, tests, release build, MSI, and the files as downloads.
 - Release on a `v*` tag: check the tag against `Cargo.toml`, test, build as an official copy, make the MSI, zips and `.sha256` files, publish. VKS publishes at once and `releases/latest` ignores drafts, so this replaces the draft step made earlier.
 - Windows only: the network code has no Linux version yet. That is a project of its own.
