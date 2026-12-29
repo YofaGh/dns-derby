@@ -1,33 +1,51 @@
 name: Release
 
+# Push a tag like v0.1.0 to publish that version. It must match the version in Cargo.toml.
+# A tag with a dash, like v0.1.0-rc.1, becomes a pre-release: nobody is offered it as the latest version.
 on:
   push:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  windows:
+  build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Tag matches Cargo.toml
-        shell: pwsh
         run: |
           $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME doesn't match Cargo.toml version $v" }
-      - run: rustup update stable --no-self-update
+      # No build cache here, so a release only contains what this run has built.
+      - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --locked --workspace
       - run: cargo build --locked --release --workspace
-      - name: Installers and checksums
-        shell: pwsh
-        run: ./tools/package.ps1 target/release dist
-      - name: Installers work
-        shell: pwsh
-        run: ./tools/test-installers.ps1 dist
-      - name: Draft release
-        shell: pwsh
+      - run: ./tools/package.ps1 target/release dist
+      - run: ./tools/test-installers.ps1 dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dns-derby
+          path: dist/*.*
+          if-no-files-found: error
+
+  # Only this job may write to the repository, and it runs none of the code that was built.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dns-derby
+          path: dist
+      - name: Check the files and publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME --draft --verify-tag --generate-notes (Get-ChildItem dist -File).FullName
+          GH_REPO: ${{ github.repository }}
+        run: |
+          (cd dist && sha256sum -c *.sha256)
+          case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes $pre

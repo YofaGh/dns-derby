@@ -14,7 +14,8 @@ Copy-Item "$Built/dns-derby-gui.exe", "$Built/dns-derby-tui.exe", "$Built/dns-de
     "$gui/LICENSE-GPL-3.0.txt", "$gui/ui/fonts/Figtree-OFL.txt", "$gui/ui/fonts/Unbounded-OFL.txt" $folder
 & "$PSScriptRoot/notices.ps1" dns-derby-gui, dns-derby-cli, dns-derby-tui "$folder/THIRD-PARTY-LICENSES.txt"
 Compress-Archive "$folder/*" $zip -Force
-& "$PSScriptRoot/../installer/build-msi.ps1" $folder $msi $version
+# An MSI version is only numbers, so 0.1.0-rc.1 becomes 0.1.0.
+& "$PSScriptRoot/../installer/build-msi.ps1" $folder $msi ($version -replace '-.*')
 Copy-Item installer/install.ps1 $Out
 foreach ($file in $zip, $msi) {
     (Get-FileHash $file).Hash.ToLower() + "  $(Split-Path $file -Leaf)`n" | Out-File "$file.sha256" -Encoding ascii -NoNewline
