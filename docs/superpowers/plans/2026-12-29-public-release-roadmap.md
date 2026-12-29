@@ -20,14 +20,14 @@ Needed first: it ends up in the program files, settings folders, installer, regi
 - No tray, decided with the owner: the app is opened, used and closed, and nothing has to keep running. Closing the window quits.
 - Done when: the exe, taskbar and title bar show the new icon and it is clear at every size.
 
-## 4. Installers
+## 4. Installers (done)
 Same three ways as VKS:
 - **MSI** (WiX v3): Program Files, Start menu entry, all three programs, folder added to PATH, upgrade in place, "Start" on the last page. License page shows GPL 3.0, because the window is under it.
 - **One command** (`install.ps1`): `%LOCALAPPDATA%\Programs`, no admin rights, checksum checked, `-Uninstall`.
-- **Portable:** the window as a single exe, and a zip with the CLI and TUI. License texts go into the MSI, zip and release page.
+- **Portable:** one zip. All three ways hold the same folder, with the license texts.
 - Uninstalling keeps the settings and the DNS as it is, and says how to go back to automatic first.
 - Risk to state in the README: in the one-command and portable installs, other programs of the same user can replace the exe that later asks for admin rights. The MSI doesn't have this.
-- Done when: install, upgrade and uninstall work on a clean Windows (Windows Sandbox).
+- Done when: install, upgrade and uninstall work on a clean Windows. CI does this on every push (`tools/test-installers.ps1`).
 
 ## 5. CI and releases
 - CI on every push and pull request: formatting, clippy, tests, release build, MSI, and the files as downloads.

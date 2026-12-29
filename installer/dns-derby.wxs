@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Windows installer (WiX v3). Built by installer/build-msi.ps1. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <!-- UpgradeCode never changes: it is how a new version finds and replaces the old one. -->
+  <Product Id="*" Name="DNS Derby" Language="1033" Version="$(var.Version)"
+           Manufacturer="YofaGh" UpgradeCode="C8816A78-61D7-496A-BA3E-BABD4940DA69">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64"
+             Description="DNS Derby" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of DNS Derby is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="AppIcon.ico" SourceFile="crates\gui\ui\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/YofaGh/dns-derby" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="DNS Derby">
+          <Component Id="Gui" Guid="*" Win64="yes">
+            <File Id="GuiExe" Source="$(var.Files)\dns-derby-gui.exe" KeyPath="yes" />
+            <File Id="ThirdParty" Source="$(var.Files)\THIRD-PARTY-LICENSES.txt" />
+            <File Id="Mit" Source="$(var.Files)\LICENSE-MIT" />
+            <File Id="Apache" Source="$(var.Files)\LICENSE-APACHE" />
+            <File Id="Gpl" Source="$(var.Files)\LICENSE-GPL-3.0.txt" />
+            <File Id="Figtree" Source="$(var.Files)\Figtree-OFL.txt" />
+            <File Id="Unbounded" Source="$(var.Files)\Unbounded-OFL.txt" />
+          </Component>
+          <Component Id="Tui" Guid="*" Win64="yes">
+            <File Id="TuiExe" Source="$(var.Files)\dns-derby-tui.exe" KeyPath="yes" />
+          </Component>
+          <Component Id="Cli" Guid="*" Win64="yes">
+            <File Id="CliExe" Source="$(var.Files)\dns-derby.exe" KeyPath="yes" />
+            <!-- So that dns-derby works in every terminal. -->
+            <Environment Id="Path" Name="PATH" Value="[INSTALLFOLDER]" Action="set" Part="last"
+                         System="yes" Permanent="no" />
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <!-- Windows Installer wants a registry value as the key of a shortcut. -->
+        <Component Id="Shortcut" Guid="*">
+          <Shortcut Id="StartMenu" Name="DNS Derby" Target="[#GuiExe]" WorkingDirectory="INSTALLFOLDER" />
+          <RegistryValue Root="HKCU" Key="Software\dns-derby" Name="installed" Type="integer" Value="1"
+                         KeyPath="yes" />
+        </Component>
+      </Directory>
+    </Directory>
+
+    <Feature Id="Main" Title="DNS Derby" Level="1">
+      <ComponentRef Id="Gui" />
+      <ComponentRef Id="Tui" />
+      <ComponentRef Id="Cli" />
+      <ComponentRef Id="Shortcut" />
+    </Feature>
+
+    <!-- Offer to start the app on the last page. -->
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Start DNS Derby" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <Property Id="WixShellExecTarget" Value="[#GuiExe]" />
+    <CustomAction Id="LaunchApp" BinaryKey="WixCA" DllEntry="WixShellExec" Impersonate="yes" />
+    <UI>
+      <UIRef Id="WixUI_Minimal" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchApp">
+        WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 and NOT Installed
+      </Publish>
+    </UI>
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.License)" />
+  </Product>
+</Wix>

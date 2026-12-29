@@ -20,3 +20,21 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
+
+  # Makes the downloads and really installs, upgrades and removes them.
+  installers:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - run: cargo build --locked --release --workspace
+      - run: ./tools/package.ps1 target/release dist
+      - run: ./tools/test-installers.ps1 dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dns-derby
+          path: |
+            dist/*.*

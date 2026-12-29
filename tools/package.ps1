@@ -1,19 +1,21 @@
-# Makes the two downloads and their checksums.
+# Makes everything that is offered for download: the MSI, the portable zip and the install script,
+# with checksums. Run from the repo root after `cargo build --release --workspace`.
 # Usage: tools/package.ps1 target/release dist
 param([string]$Built, [string]$Out)
 $ErrorActionPreference = 'Stop'
+$version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
 $gui = 'crates/gui'
-$downloads = @{
-    'dns-derby-windows-x64'     = @("$Built/dns-derby.exe", "$Built/dns-derby-tui.exe")
-    'dns-derby-gui-windows-x64' = @("$Built/dns-derby-gui.exe", "$gui/LICENSE-GPL-3.0.txt",
-        "$gui/ui/fonts/Figtree-OFL.txt", "$gui/ui/fonts/Unbounded-OFL.txt")
-}
-foreach ($name in $downloads.Keys) {
-    $folder = "$Out/$name"
-    New-Item -ItemType Directory $folder | Out-Null
-    Copy-Item ($downloads[$name] + 'LICENSE-MIT', 'LICENSE-APACHE') $folder
-    $packages = if ($name -like '*gui*') { 'dns-derby-gui' } else { 'dns-derby-cli', 'dns-derby-tui' }
-    & "$PSScriptRoot/notices.ps1" $packages "$folder/THIRD-PARTY-LICENSES.txt"
-    Compress-Archive "$folder/*" "$folder.zip"
-    (Get-FileHash "$folder.zip").Hash.ToLower() + "  $name.zip`n" | Out-File "$folder.zip.sha256" -Encoding ascii -NoNewline
+$folder = "$Out/dns-derby"
+$zip = "$Out/dns-derby-portable-x64.zip"
+$msi = "$Out/dns-derby-x64.msi"
+if (Test-Path $folder) { Remove-Item $folder -Recurse }
+New-Item -ItemType Directory $folder | Out-Null
+Copy-Item "$Built/dns-derby-gui.exe", "$Built/dns-derby-tui.exe", "$Built/dns-derby.exe", LICENSE-MIT, LICENSE-APACHE,
+    "$gui/LICENSE-GPL-3.0.txt", "$gui/ui/fonts/Figtree-OFL.txt", "$gui/ui/fonts/Unbounded-OFL.txt" $folder
+& "$PSScriptRoot/notices.ps1" dns-derby-gui, dns-derby-cli, dns-derby-tui "$folder/THIRD-PARTY-LICENSES.txt"
+Compress-Archive "$folder/*" $zip -Force
+& "$PSScriptRoot/../installer/build-msi.ps1" $folder $msi $version
+Copy-Item installer/install.ps1 $Out
+foreach ($file in $zip, $msi) {
+    (Get-FileHash $file).Hash.ToLower() + "  $(Split-Path $file -Leaf)`n" | Out-File "$file.sha256" -Encoding ascii -NoNewline
 }
