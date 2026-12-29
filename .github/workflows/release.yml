@@ -20,9 +20,12 @@ jobs:
       - run: rustup update stable --no-self-update
       - run: cargo test --locked --workspace
       - run: cargo build --locked --release --workspace
-      - name: Zips and checksums
+      - name: Installers and checksums
         shell: pwsh
         run: ./tools/package.ps1 target/release dist
+      - name: Installers work
+        shell: pwsh
+        run: ./tools/test-installers.ps1 dist
       - name: Draft release
         shell: pwsh
         env:

@@ -48,15 +48,38 @@ Testing never changes your settings. Setting a DNS does, for the connected netwo
 
 If neither works, open Windows Settings, Network & internet, your connection, then DNS server assignment, and choose Automatic.
 
-## Download
+## Install
 
-The downloads aren't signed, so Windows SmartScreen may warn you. Compare the file with its `.sha256` before you run it, or build it yourself:
+Pick one. All three contain the window, the terminal version and the command line.
+
+- **Installer:** `dns-derby-x64.msi` from the [latest release](https://github.com/YofaGh/dns-derby/releases/latest). It installs for everyone on the computer and needs admin rights once.
+- **One command**, without admin rights. Run it again to update:
+
+  ```powershell
+  irm https://github.com/YofaGh/dns-derby/releases/latest/download/install.ps1 | iex
+  ```
+
+- **Portable:** unpack `dns-derby-portable-x64.zip` anywhere and start `dns-derby-gui.exe`.
+
+The installer and the one command add a Start menu entry, and make `dns-derby` and `dns-derby-tui` work in every new terminal.
+
+The downloads aren't signed, so Windows SmartScreen may warn you. You can compare a file with its `.sha256` using `Get-FileHash`. The one command does that for you.
+
+With the one command and the portable version, the programs are in a folder that other programs you run can change, and setting a DNS asks for admin rights for them. If that worries you, use the installer: it puts them in Program Files, which is protected.
+
+### Uninstall
+
+If you want the DNS from your router back, choose **Automatic** in DNS Derby first: uninstalling leaves your DNS as it is. Your list and settings also stay, in `%APPDATA%\dns-derby`.
+
+Then remove DNS Derby in Windows Settings, Apps. If you used the one command:
 
 ```powershell
-Get-FileHash .\dns-derby-gui-windows-x64.zip
+& ([scriptblock]::Create((irm https://github.com/YofaGh/dns-derby/releases/latest/download/install.ps1))) -Uninstall
 ```
 
-To build, install [Rust](https://rustup.rs) and run `cargo build --release`. The programs are then in `target\release`.
+### Build it yourself
+
+Install [Rust](https://rustup.rs) and run `cargo build --release`. The programs are then in `target\release`. To make the downloads too, install [WiX Toolset 3.14](https://github.com/wixtoolset/wix3/releases) and run `tools\package.ps1 target\release dist`.
 
 ## Privacy
 
