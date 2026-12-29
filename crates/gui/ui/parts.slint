@@ -1,0 +1,224 @@
+// Colours are set from Rust, so the mockup's palettes live in one place.
+export global Theme {
+    in property <color> bg;
+    in property <color> raised;
+    in property <color> field;
+    in property <color> ink;
+    in property <color> ink2;
+    in property <color> ink3;
+    in property <color> hover;
+    in property <color> press;
+    in property <color> accent;
+    in property <color> on-accent;
+    in property <color> button;
+    in property <color> on-button;
+    in property <color> sub;
+    in property <color> sky-top;
+    in property <color> sky-middle;
+    in property <color> sky-bottom;
+    in property <color> ok;
+    in property <color> bad;
+    in property <bool> dark;
+    out property <string> big: "Unbounded";
+}
+
+export global Ui {
+    // While a dialog or menu is open, nothing behind it can get the keyboard.
+    in-out property <bool> modal;
+}
+
+export component Icon inherits Image {
+    width: 16px;
+    height: 16px;
+    colorize: Theme.ink;
+}
+
+// Mouse, keyboard and screen reader behaviour shared by everything that can be pressed.
+export component Pressable inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <bool> on-top;
+    in property <length> ring-inset: -2px;
+    out property <bool> hovered: ta.has-hover && enabled;
+    out property <bool> pressed: ta.pressed;
+    callback clicked;
+    callback focused;
+    property <bool> reachable: enabled && (on-top || !Ui.modal);
+
+    accessible-label: label;
+    accessible-enabled: enabled;
+    accessible-action-default => { if (reachable) { clicked(); } }
+
+    fs := FocusScope {
+        enabled: reachable;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if ((e.text == Key.Return || e.text == " ") && !e.repeat) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+        changed has-focus => { if (self.has-focus) { root.focused(); } }
+    }
+    ta := TouchArea {
+        enabled: reachable;
+        clicked => { root.clicked(); }
+    }
+    @children
+    if fs.has-focus: Rectangle {
+        x: ring-inset;
+        y: ring-inset;
+        width: parent.width - 2 * ring-inset;
+        height: parent.height - 2 * ring-inset;
+        border-width: 2px;
+        border-color: Theme.ink;
+        border-radius: root.border-radius - ring-inset;
+    }
+}
+
+export component TextButton inherits Pressable {
+    accessible-role: button;
+    in property <string> text;
+    in property <bool> primary;
+    in property <image> icon;
+    in property <length> pad: 16px;
+    in property <length> text-size: 15px;
+    in property <color> text-color: Theme.ink;
+    label: text;
+    height: 36px;
+    border-radius: 10px;
+    opacity: root.enabled ? 1 : 0.45;
+    background: primary ? Theme.button.with-alpha(root.hovered ? 0.9 : 1) : root.hovered ? Theme.press : Theme.hover;
+    min-width: row.min-width;
+    row := HorizontalLayout {
+        padding-left: icon.width > 0 ? 10px : pad;
+        padding-right: pad;
+        spacing: 6px;
+        alignment: center;
+        if icon.width > 0: Icon {
+            source: icon;
+            y: (root.height - self.height) / 2;
+        }
+        Text {
+            text: root.text;
+            color: primary ? Theme.on-button : text-color;
+            font-size: text-size;
+            font-weight: primary ? 600 : 500;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component SmallButton inherits TextButton {
+    height: 32px;
+    pad: 14px;
+    text-size: 14px;
+}
+
+export component IconButton inherits Pressable {
+    accessible-role: button;
+    in property <image> icon;
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+    background: root.hovered ? Theme.hover : transparent;
+    Icon {
+        source: icon;
+        colorize: root.hovered ? Theme.ink : Theme.ink2;
+    }
+}
+
+export component CaptionButton inherits Pressable {
+    accessible-role: button;
+    in property <image> icon;
+    in property <bool> active;
+    in property <bool> danger;
+    in property <length> icon-size: 16px;
+    width: 44px;
+    height: 40px;
+    ring-inset: 4px;
+    background: danger && root.hovered ? #c42b1c : root.pressed || active ? Theme.press : root.hovered ? Theme.hover : transparent;
+    Icon {
+        width: icon-size;
+        height: icon-size;
+        source: icon;
+        colorize: danger && root.hovered ? white : Theme.ink;
+    }
+}
+
+export component Switch inherits Pressable {
+    in property <bool> checked;
+    accessible-role: switch;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    width: 40px;
+    height: 24px;
+    border-radius: 12px;
+    opacity: root.enabled ? 1 : 0.5;
+    background: root.checked ? Theme.accent : Theme.ink.with-alpha(0.21);
+    Rectangle {
+        x: root.checked ? 20px : 4px;
+        y: 4px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: root.checked ? Theme.on-accent : Theme.dark ? Theme.ink : white;
+        animate x { duration: 160ms; easing: ease-out; }
+    }
+}
+
+export component Input inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> label;
+    in property <string> placeholder;
+    in property <bool> on-top;
+    in property <length> pad: 12px;
+    in property <int> weight: 400;
+    callback accepted;
+    callback escaped;
+    public function take-focus() { input.focus(); input.select-all(); }
+    border-radius: 10px;
+    background: Theme.hover;
+    border-width: input.has-focus ? 2px : 0;
+    border-color: Theme.ink;
+    clip: true;
+    forward-focus: input;
+    if text == "": Text {
+        x: pad;
+        width: parent.width - 2 * pad;
+        text: placeholder;
+        color: Theme.sub;
+        font-size: 16px;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    input := TextInput {
+        x: pad;
+        width: parent.width - 2 * pad;
+        height: parent.height;
+        enabled: on-top || !Ui.modal;
+        single-line: true;
+        font-size: 16px;
+        font-weight: weight;
+        color: Theme.ink;
+        selection-background-color: Theme.accent;
+        selection-foreground-color: Theme.on-accent;
+        vertical-alignment: center;
+        accessible-role: text-input;
+        accessible-label: label;
+        accepted => { root.accepted(); }
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { root.escaped(); return accept; }
+            reject
+        }
+    }
+}
+
+export component Grip inherits TouchArea {
+    in property <string> edge;
+    callback resize(string);
+    pointer-event(e) => {
+        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { resize(edge); }
+    }
+}

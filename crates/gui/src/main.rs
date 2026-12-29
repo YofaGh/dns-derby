@@ -1,0 +1,588 @@
+//! The window: shows the model and passes what the user does on to it.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod titlebar;
+
+use std::cell::{Cell, RefCell};
+use std::error::Error;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use dnspick_core::model::{DnsChange, Item, Model, Network};
+use dnspick_core::rank::Verdict;
+use dnspick_core::run::{Event, Report, run_test};
+use dnspick_core::servers::{DnsServer, ServerStore, StoreError, presets};
+use dnspick_core::settings::{Accent, Settings, Theme as ThemeChoice, palette};
+use dnspick_core::target::parse_target;
+use dnspick_core::verdict::{explain, headline, percent};
+use dnspick_platform::{self as platform, ChangeError};
+use slint::winit_030::{WinitWindowAccessor, winit::window::ResizeDirection};
+use slint::{Color, ComponentHandle, Model as _, ModelRc, SharedString, VecModel};
+use tokio::runtime::Runtime;
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio::task::AbortHandle;
+
+slint::include_modules!();
+
+const THEMES: [ThemeChoice; 3] = [ThemeChoice::Auto, ThemeChoice::Light, ThemeChoice::Dark];
+const ACCENTS: [Accent; 5] = [Accent::Sunset, Accent::Rose, Accent::Violet, Accent::Ocean, Accent::Forest];
+
+enum Msg {
+    Test { run: u64, event: Event },
+    Network(Option<Network>),
+    Changed(Result<(), ChangeError>, Option<Network>),
+}
+
+struct App {
+    model: Model,
+    store: ServerStore,
+    settings: Settings,
+    rows: Rc<VecModel<UiRow>>,
+    test: Option<AbortHandle>,
+    busy: Option<DnsChange>,
+    note: String,
+    note_bad: bool,
+    runtime: Runtime,
+    tx: UnboundedSender<Msg>,
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = platform::run_elevated_if_requested(&args) {
+        std::process::exit(code);
+    }
+    let ui = AppWindow::new()?;
+    let store = ServerStore::open_default()?;
+    let (tx, mut messages) = unbounded_channel();
+    let mut app = App {
+        model: Model::new(Vec::new(), Network::read().ok()),
+        store,
+        settings: Settings::load(),
+        rows: Rc::default(),
+        test: None,
+        busy: None,
+        note: String::new(),
+        note_bad: false,
+        runtime: Runtime::new()?,
+        tx,
+    };
+    match app.store.all() {
+        Ok(servers) => app.model.servers = servers,
+        Err(e) => app.say(e.to_string(), true),
+    }
+    ui.set_rows(ModelRc::from(app.rows.clone()));
+    ui.set_address(presets()[0].1.into());
+    let games: Vec<SharedString> = presets().iter().map(|(name, _)| (*name).into()).collect();
+    ui.set_games(ModelRc::new(VecModel::from(games)));
+    let app = Rc::new(RefCell::new(app));
+    app.borrow().paint(&ui);
+    app.borrow().show(&ui);
+    wire_window(&ui);
+    wire_actions(&ui, &app);
+
+    let weak = ui.as_weak();
+    slint::spawn_local(async move {
+        while let Some(first) = messages.recv().await {
+            let mut app = app.borrow_mut();
+            app.receive(first);
+            // Pings arrive in bursts: draw once for all that are waiting.
+            while let Ok(next) = messages.try_recv() {
+                app.receive(next);
+            }
+            if let Some(ui) = weak.upgrade() {
+                app.show(&ui);
+            }
+        }
+    })?;
+
+    ui.show()?;
+    blend_soon(&ui, 40);
+    slint::run_event_loop()?;
+    // The Windows prompt may still be open, and waiting for it must not keep the program alive.
+    std::process::exit(0);
+}
+
+impl App {
+    fn say(&mut self, text: impl Into<String>, bad: bool) {
+        (self.note, self.note_bad) = (text.into(), bad);
+    }
+
+    fn receive(&mut self, msg: Msg) {
+        match msg {
+            Msg::Test { run, event } => self.model.event(run, event),
+            Msg::Network(network) => self.model.network = network,
+            Msg::Changed(result, network) => {
+                // If it can't be read right now, the adapter is still known, and with it the way back.
+                if network.is_some() {
+                    self.model.network = network;
+                }
+                let Some(change) = self.busy.take() else { return };
+                match result {
+                    Ok(()) => self.say(self.model.changed(&change), false),
+                    Err(e) => self.say(e.to_string(), e != ChangeError::Declined),
+                }
+            }
+        }
+    }
+
+    fn stop_test(&mut self) {
+        if let Some(test) = self.test.take() {
+            test.abort();
+        }
+    }
+
+    fn start_test(&mut self, address: &str) {
+        self.note.clear();
+        if !self.model.servers.iter().any(|s| s.enabled) {
+            return self.say("Turn on at least one DNS first", true);
+        }
+        let target = match parse_target(address) {
+            Ok(target) => target,
+            Err(e) => return self.say(e.to_string(), true),
+        };
+        self.stop_test();
+        let (run, servers, tx) = (self.model.start(), self.model.servers.clone(), self.tx.clone());
+        let task = self.runtime.spawn(async move {
+            // The network may have changed since the last test.
+            let network = tokio::task::spawn_blocking(|| Network::read().ok()).await.ok().flatten();
+            let _ = tx.send(Msg::Network(network));
+            let (events, mut received) = unbounded_channel();
+            let forward = async {
+                while let Some(event) = received.recv().await {
+                    let _ = tx.send(Msg::Test { run, event });
+                }
+            };
+            tokio::join!(run_test(target, servers, events), forward);
+        });
+        self.test = Some(task.abort_handle());
+    }
+
+    fn change_dns(&mut self, what: DnsChange) {
+        if self.busy.is_some() {
+            return;
+        }
+        self.note.clear();
+        let change = match self.model.change(&what) {
+            Ok(change) => change,
+            Err(why) => return self.say(why, true),
+        };
+        self.busy = Some(what);
+        let tx = self.tx.clone();
+        self.runtime.spawn_blocking(move || {
+            let result = platform::apply(&change);
+            let _ = tx.send(Msg::Changed(result, Network::read().ok()));
+        });
+    }
+
+    fn reload(&mut self) -> Result<(), StoreError> {
+        self.model.servers = self.store.all()?;
+        Ok(())
+    }
+
+    fn switch(&mut self, name: &str) {
+        self.note.clear();
+        let on = self.model.servers.iter().any(|s| s.name == name && s.enabled);
+        if let Err(e) = self.store.set_enabled(name, !on).and_then(|()| self.reload()) {
+            self.say(e.to_string(), true);
+        }
+    }
+
+    /// Adds an entry, or replaces the one called `old`.
+    fn save(&mut self, old: &str, server: DnsServer) -> Result<(), StoreError> {
+        let name = server.name.trim().to_owned();
+        if old.is_empty() {
+            self.store.add(server)?;
+        } else {
+            self.store.update(old, server)?;
+            self.model.forget(old);
+        }
+        self.reload()?;
+        self.say(format!("{name} is {}", if old.is_empty() { "added" } else { "saved" }), false);
+        Ok(())
+    }
+
+    fn remove(&mut self, name: &str) -> Result<(), StoreError> {
+        self.store.remove(name)?;
+        self.model.forget(name);
+        self.reload()?;
+        self.say(format!("{name} is removed"), false);
+        Ok(())
+    }
+
+    fn show(&self, ui: &AppWindow) {
+        let report = self.model.report();
+        let (heading, detail) = words(&self.model, report.as_ref());
+        ui.set_heading(heading.into());
+        ui.set_detail(detail.into());
+        let winner = match report.as_ref().map(|r| (r, r.ranking.verdict)) {
+            Some((r, Verdict::Best(i) | Verdict::NoRealDifference { quickest: i })) => {
+                r.rows[i].name.as_str()
+            }
+            _ => "",
+        };
+        ui.set_winner(winner.into());
+        ui.set_winner_is_better(matches!(report.as_ref().map(|r| r.ranking.verdict), Some(Verdict::Best(_))));
+        ui.set_testing(self.model.running());
+        ui.set_progress(self.model.progress().unwrap_or_default());
+        let on = self.model.servers.iter().filter(|s| s.enabled).count();
+        ui.set_count(format!("{on} of {} on", self.model.servers.len()).into());
+        ui.set_note(self.note.as_str().into());
+        ui.set_note_bad(self.note_bad);
+        ui.set_busy(self.busy.is_some());
+        let network = self.model.network.as_ref();
+        ui.set_adapter(network.map(|n| format!("{} uses", n.adapter.name)).unwrap_or_default().into());
+        ui.set_in_use(self.model.in_use_text().into());
+        ui.set_can_restore(network.is_some_and(|n| n.can_restore));
+        ui.set_can_automate(network.is_some_and(|n| n.by_hand));
+        update(&self.rows, to_rows(&self.model));
+    }
+
+    /// Applies the theme and accent.
+    fn paint(&self, ui: &AppWindow) {
+        let dark = self.is_dark(ui);
+        let p = palette(self.settings.accent, dark);
+        let theme = ui.global::<Theme>();
+        let c = Color::from_argb_encoded;
+        theme.set_dark(dark);
+        theme.set_bg(c(p.bg));
+        theme.set_raised(c(p.raised));
+        theme.set_field(c(p.field));
+        theme.set_ink(c(p.ink));
+        theme.set_ink2(c(p.ink2));
+        theme.set_ink3(c(p.ink3));
+        theme.set_hover(c(p.hover));
+        theme.set_press(c(p.press));
+        theme.set_accent(c(p.accent));
+        theme.set_on_accent(c(p.on_accent));
+        theme.set_button(c(p.button));
+        theme.set_on_button(c(p.on_button));
+        theme.set_sub(c(p.sub));
+        theme.set_sky_top(c(p.sky[0]));
+        theme.set_sky_middle(c(p.sky[1]));
+        theme.set_sky_bottom(c(p.sky[2]));
+        theme.set_ok(c(p.ok));
+        theme.set_bad(c(p.bad));
+        let place = THEMES.iter().position(|t| *t == self.settings.theme);
+        ui.set_theme(place.unwrap_or_default() as i32);
+        let place = ACCENTS.iter().position(|a| *a == self.settings.accent);
+        ui.set_accent(place.unwrap_or_default() as i32);
+        titlebar::blend(ui.window(), c(p.bg), c(p.ink));
+    }
+
+    fn is_dark(&self, ui: &AppWindow) -> bool {
+        match self.settings.theme {
+            ThemeChoice::Auto => ui.get_system_dark(),
+            theme => theme == ThemeChoice::Dark,
+        }
+    }
+
+    fn restyle(&mut self, ui: &AppWindow, settings: Settings) {
+        self.settings = settings;
+        self.paint(ui);
+        if let Err(e) = settings.save() {
+            self.say(format!("Couldn't save the settings: {e}"), true);
+            self.show(ui);
+        }
+    }
+}
+
+/// The heading and the line below it.
+fn words(model: &Model, report: Option<&Report>) -> (String, String) {
+    if let Some(progress) = model.progress() {
+        let count = model.items().iter().filter(|i| i.active).count();
+        let detail = match progress {
+            0.0 => "Looking up the address".into(),
+            done => format!("{:.0}% done", done * 100.0),
+        };
+        return (format!("Testing {count} DNS"), detail);
+    }
+    let Some(report) = report else {
+        return ("Ready to test".into(), "Your DNS settings don't change during a test".into());
+    };
+    let (title, detail) = explain(report);
+    // The heading already says these.
+    let detail = match report.ranking.verdict {
+        Verdict::KeepCurrent | Verdict::NoRealDifference { .. } => detail,
+        _ if detail.is_empty() => title,
+        Verdict::Best(_) => detail,
+        _ => format!("{title}. {detail}"),
+    };
+    (headline(report), detail)
+}
+
+fn to_rows(model: &Model) -> Vec<UiRow> {
+    let report = model.report();
+    model.items().iter().map(|item| to_row(item, report.as_ref(), model.running())).collect()
+}
+
+fn to_row(item: &Item, report: Option<&Report>, testing: bool) -> UiRow {
+    let link = item.row.as_ref().zip(report).and_then(|(row, report)| report.link(row));
+    let problem = item.row.as_ref().and_then(|r| r.answer.problem());
+    let detail = if !item.active {
+        "Off, skipped in tests".into()
+    } else if testing {
+        match item.samples.len() {
+            0 => "Looking up".into(),
+            n => format!("{n} pings"),
+        }
+    } else if let Some(problem) = problem {
+        problem[..1].to_uppercase() + &problem[1..]
+    } else if let Some(row) = &item.row {
+        let reply =
+            row.reply_ms.map_or("can't measure replies".into(), |ms| format!("replies in {ms:.0} ms"));
+        let loss = link.map_or("Ping: can't measure".into(), |l| format!("{} loss", percent(l.loss_pct)));
+        format!("{loss}, {reply}")
+    } else if report.is_some_and(|r| !r.rows.is_empty()) {
+        "Not tested yet".into()
+    } else {
+        item.ips[0].clone()
+    };
+    let tag = match (item.best, item.is_current) {
+        (true, true) => "Best, current",
+        (true, false) => "Best",
+        (false, true) if item.switch.is_some() => "Current",
+        _ => "",
+    };
+    let elsewhere = item.row.as_ref().is_some_and(|r| r.different_servers);
+    let note = if elsewhere { ". Sends you to different servers (a nearby one, or a proxy)" } else { "" };
+    UiRow {
+        name: item.name.as_str().into(),
+        ips: format!("{}{note}", item.ips.join(", ")).into(),
+        tag: tag.into(),
+        detail: detail.into(),
+        ms: link
+            .filter(|_| problem.is_none())
+            .map(|l| format!("{:.0}", l.latency_ms))
+            .unwrap_or_default()
+            .into(),
+        listed: item.switch.is_some(),
+        on: item.switch == Some(true),
+        active: item.active,
+        own: item.own,
+        current: item.is_current,
+        best: item.best,
+        faked: report.is_some_and(|r| r.interception.is_some()),
+    }
+}
+
+/// Changes only the rows that differ, so the others keep the keyboard focus and mouse.
+fn update(shown: &VecModel<UiRow>, rows: Vec<UiRow>) {
+    while shown.row_count() > rows.len() {
+        shown.remove(shown.row_count() - 1);
+    }
+    for (i, row) in rows.into_iter().enumerate() {
+        match shown.row_data(i) {
+            Some(old) if old == row => {}
+            Some(_) => shown.set_row_data(i, row),
+            None => shown.push(row),
+        }
+    }
+}
+
+fn wire_actions(ui: &AppWindow, app: &Rc<RefCell<App>>) {
+    /// A callback that changes the app and then shows it.
+    macro_rules! on {
+        ($set:ident, |$app:ident, $ui:ident $(, $arg:ident)*| $body:expr) => {{
+            let (weak, state) = (ui.as_weak(), app.clone());
+            ui.$set(move |$($arg),*| {
+                let $ui = weak.unwrap();
+                let mut $app = state.borrow_mut();
+                $body;
+                $app.show(&$ui);
+            });
+        }};
+    }
+    on!(on_test, |app, ui| app.start_test(&ui.get_address()));
+    on!(on_cancel, |app, _ui| {
+        app.stop_test();
+        app.model.cancel();
+    });
+    on!(on_use, |app, _ui, name| app.change_dns(DnsChange::Use(name.into())));
+    on!(on_restore, |app, _ui| app.change_dns(DnsChange::Restore));
+    on!(on_automate, |app, _ui| app.change_dns(DnsChange::Automatic));
+    on!(on_switched, |app, _ui, name| app.switch(&name));
+    on!(on_edit, |app, ui, name| match app.model.editable(&name) {
+        Ok(()) => open_dialog(&ui, app.model.servers.iter().find(|s| s.name == name.as_str())),
+        Err(why) => app.say(why, true),
+    });
+    on!(on_save, |app, ui| {
+        let ips = [ui.get_dialog_a(), ui.get_dialog_b(), ui.get_dialog_c(), ui.get_dialog_d()];
+        let server = DnsServer::typed(&ui.get_dialog_name(), ips.iter().map(SharedString::as_str));
+        close_dialog(&ui, server.and_then(|server| app.save(&ui.get_editing(), server)));
+    });
+    on!(on_remove, |app, ui| close_dialog(&ui, app.remove(&ui.get_editing())));
+
+    let weak = ui.as_weak();
+    ui.on_add(move || open_dialog(&weak.unwrap(), None));
+    let (weak, state) = (ui.as_weak(), app.clone());
+    ui.on_pick_game(move |i| {
+        let ui = weak.unwrap();
+        ui.set_address(presets()[i as usize].1.into());
+        let mut app = state.borrow_mut();
+        app.start_test(&ui.get_address());
+        app.show(&ui);
+    });
+    let weak = ui.as_weak();
+    let name_game = move || {
+        let ui = weak.unwrap();
+        let address = ui.get_address();
+        let game = presets().into_iter().find(|(_, host)| *host == address.as_str());
+        ui.set_game(game.map_or("Games", |(name, _)| name).into());
+    };
+    name_game();
+    ui.on_address_edited(name_game);
+
+    let (weak, state) = (ui.as_weak(), app.clone());
+    ui.on_flip_theme(move || {
+        let (ui, mut app) = (weak.unwrap(), state.borrow_mut());
+        let theme = if app.is_dark(&ui) { ThemeChoice::Light } else { ThemeChoice::Dark };
+        let settings = Settings { theme, ..app.settings };
+        app.restyle(&ui, settings);
+    });
+    let (weak, state) = (ui.as_weak(), app.clone());
+    ui.on_pick_theme(move |i| {
+        let mut app = state.borrow_mut();
+        let settings = Settings { theme: THEMES[i as usize], ..app.settings };
+        app.restyle(&weak.unwrap(), settings);
+    });
+    let (weak, state) = (ui.as_weak(), app.clone());
+    ui.on_pick_accent(move |i| {
+        let mut app = state.borrow_mut();
+        let settings = Settings { accent: ACCENTS[i as usize], ..app.settings };
+        app.restyle(&weak.unwrap(), settings);
+    });
+    let (weak, state) = (ui.as_weak(), app.clone());
+    ui.on_system_theme_changed(move || state.borrow().paint(&weak.unwrap()));
+}
+
+fn open_dialog(ui: &AppWindow, server: Option<&DnsServer>) {
+    let v4 = |i: usize| server.and_then(|s| s.v4.get(i)).map(ToString::to_string).unwrap_or_default();
+    let v6 = |i: usize| server.and_then(|s| s.v6.get(i)).map(ToString::to_string).unwrap_or_default();
+    let name = server.map(|s| s.name.as_str()).unwrap_or_default();
+    ui.set_editing(name.into());
+    ui.set_dialog_name(name.into());
+    ui.set_dialog_a(v4(0).into());
+    ui.set_dialog_b(v4(1).into());
+    ui.set_dialog_c(v6(0).into());
+    ui.set_dialog_d(v6(1).into());
+    ui.set_dialog_error("".into());
+    ui.set_dialog_open(true);
+}
+
+fn close_dialog(ui: &AppWindow, result: Result<(), StoreError>) {
+    match result {
+        Ok(()) => ui.set_dialog_open(false),
+        Err(e) => ui.set_dialog_error(e.to_string().into()),
+    }
+}
+
+/// Title bar buttons, dragging and edge resizing for the frameless window.
+fn wire_window(ui: &AppWindow) {
+    let weak = ui.as_weak();
+    let last_press = Cell::new(None::<Instant>);
+    ui.on_drag(move || {
+        let ui = weak.unwrap();
+        // shortcut: fixed 500 ms double-click time, read the system's if someone needs a slower one.
+        let double = last_press.get().is_some_and(|t| t.elapsed() < Duration::from_millis(500));
+        last_press.set(if double { None } else { Some(Instant::now()) });
+        if double {
+            ui.window().set_maximized(!ui.window().is_maximized());
+        } else {
+            ui.window().with_winit_window(|w| w.drag_window());
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_resize(move |edge| {
+        let direction = match edge.as_str() {
+            "n" => ResizeDirection::North,
+            "s" => ResizeDirection::South,
+            "w" => ResizeDirection::West,
+            "e" => ResizeDirection::East,
+            "nw" => ResizeDirection::NorthWest,
+            "ne" => ResizeDirection::NorthEast,
+            "sw" => ResizeDirection::SouthWest,
+            _ => ResizeDirection::SouthEast,
+        };
+        weak.unwrap().window().with_winit_window(|w| w.drag_resize_window(direction));
+    });
+    let weak = ui.as_weak();
+    ui.on_minimize(move || weak.unwrap().window().set_minimized(true));
+    ui.on_close_window(|| {
+        let _ = slint::quit_event_loop();
+    });
+}
+
+/// The native window appears a moment after `show()`, so try until it is there.
+fn blend_soon(ui: &AppWindow, tries: u32) {
+    let theme = ui.global::<Theme>();
+    if !titlebar::blend(ui.window(), theme.get_bg(), theme.get_ink()) && tries > 0 {
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(Duration::from_millis(50), move || {
+            if let Some(ui) = weak.upgrade() {
+                blend_soon(&ui, tries - 1);
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use dnspick_core::rank::{Answer, Link, Row, rank};
+    use dnspick_core::run::{Event, Report};
+    use dnspick_core::servers::builtin;
+
+    use super::*;
+
+    fn row(name: &str, answer: Answer, ping: Option<f64>) -> Row {
+        Row {
+            name: name.into(),
+            is_current: false,
+            answer,
+            ips: vec![],
+            reply_ms: Some(12.4),
+            lookup_fail_pct: 0.0,
+            ping: ping.map(|latency_ms| Link { loss_pct: 0.0, latency_ms }),
+            tcp: None,
+            different_servers: false,
+            samples: vec![],
+        }
+    }
+    fn tested(rows: Vec<Row>) -> Vec<UiRow> {
+        let mut model = Model::new(builtin(), None);
+        let run = model.start();
+        let ranking = rank(&rows, false);
+        let report = Report {
+            target: "x".into(),
+            rows,
+            ranking,
+            interception: None,
+            through_tunnel: false,
+            ip_link: None,
+        };
+        model.event(run, Event::Finished(report));
+        model.servers[4].enabled = false;
+        to_rows(&model)
+    }
+
+    #[test]
+    fn rows_follow_the_ranking() {
+        let rows = tested(vec![
+            row("Quad9", Answer::NoReply, None),
+            row("Cloudflare", Answer::Ok, Some(90.0)),
+            row("Google", Answer::Ok, Some(48.4)),
+        ]);
+        let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["Google", "Cloudflare", "Quad9", "OpenDNS", "AdGuard"]);
+        assert_eq!((rows[0].tag.as_str(), rows[0].ms.as_str()), ("Best", "48"));
+        assert_eq!(rows[0].detail, "0% loss, replies in 12 ms");
+        assert_eq!((rows[2].ms.as_str(), rows[2].detail.as_str()), ("", "No reply"));
+        assert_eq!(rows[3].detail, "Not tested yet");
+        assert_eq!(rows[4].detail, "Off, skipped in tests");
+    }
+
+    #[test]
+    fn missing_values_are_said() {
+        let rows = tested(vec![row("Google", Answer::Ok, None)]);
+        assert!(rows[0].detail.contains("can't measure") && rows[0].ms.is_empty());
+    }
+}

@@ -1,0 +1,774 @@
+import { Palette } from "std-widgets.slint";
+import { Theme, Ui, Icon, Pressable, TextButton, SmallButton, IconButton, CaptionButton, Switch, Input, Grip } from "parts.slint";
+import "fonts/Figtree.ttf";
+import "fonts/Unbounded.ttf";
+
+export { Theme }
+
+export struct UiRow {
+    name: string,
+    ips: string,
+    // "Best", "Current" or both.
+    tag: string,
+    detail: string,
+    ms: string,
+    // False for a DNS in use that isn't in the list.
+    listed: bool,
+    on: bool,
+    active: bool,
+    own: bool,
+    current: bool,
+    best: bool,
+    faked: bool,
+}
+
+component Row inherits Rectangle {
+    in property <UiRow> entry;
+    in property <bool> locked;
+    in property <bool> busy;
+    out property <bool> hovered: ta.has-hover;
+    callback switched;
+    callback edit;
+    callback use;
+    callback focused;
+    border-radius: 12px;
+    background: ta.has-hover ? Theme.hover : entry.best ? Theme.raised : transparent;
+    accessible-role: list-item;
+    accessible-label: entry.name + ". " + entry.tag + ". " + entry.ms + ". " + entry.detail;
+    accessible-description: entry.ips;
+    ta := TouchArea { }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 10px;
+        Rectangle {
+            width: 40px;
+            if entry.listed: Switch {
+                label: "Test " + entry.name;
+                checked: entry.on;
+                enabled: !locked;
+                clicked => { switched(); }
+                focused => { root.focused(); }
+            }
+            if !entry.listed: Icon {
+                source: @image-url("icons/pin.svg");
+                colorize: Theme.ink3;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 7px;
+                Text {
+                    text: entry.name;
+                    font-size: 15px;
+                    font-weight: entry.active ? 600 : 500;
+                    color: entry.active ? Theme.ink : Theme.ink3;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                if entry.tag != "": Text {
+                    text: entry.tag;
+                    font-size: 13px;
+                    font-weight: 600;
+                    color: entry.best ? Theme.accent : Theme.ink2;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                text: entry.detail;
+                font-size: 13px;
+                color: Theme.ink3;
+                overflow: elide;
+            }
+        }
+        if entry.ms != "": HorizontalLayout {
+            spacing: 3px;
+            opacity: entry.faked ? 0.45 : 1;
+            alignment: center;
+            Text {
+                text: entry.ms;
+                font-size: 18px;
+                font-weight: 600;
+                color: Theme.ink;
+                vertical-alignment: center;
+            }
+            Text {
+                text: "ms";
+                font-size: 13px;
+                font-weight: 500;
+                color: Theme.ink2;
+                vertical-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            spacing: 2px;
+            if entry.own: Rectangle {
+                width: 32px;
+                IconButton {
+                    icon: @image-url("icons/edit.svg");
+                    label: "Edit " + entry.name;
+                    enabled: !locked;
+                    clicked => { root.edit(); }
+                    focused => { root.focused(); }
+                }
+            }
+            if !entry.current: Rectangle {
+                width: 52px;
+                SmallButton {
+                    text: "Set";
+                    label: "Set " + entry.name;
+                    enabled: !busy && !locked;
+                    clicked => { use(); }
+                    focused => { root.focused(); }
+                }
+            }
+        }
+    }
+}
+
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in-out property <string> text <=> input.text;
+    callback accepted;
+    callback escaped;
+    public function take-focus() { input.take-focus(); }
+    spacing: 5px;
+    Text {
+        text: label;
+        font-size: 14px;
+        color: Theme.ink2;
+    }
+    input := Input {
+        height: 42px;
+        label: root.label;
+        on-top: true;
+        accepted => { root.accepted(); }
+        escaped => { root.escaped(); }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "dnspick";
+    icon: @image-url("icon.svg");
+    no-frame: true;
+    preferred-width: 800px;
+    preferred-height: 500px;
+    min-width: 560px;
+    min-height: 420px;
+    default-font-family: "Figtree";
+    default-font-size: 15px;
+    background: Theme.bg;
+
+    in-out property <string> address;
+    in property <string> game;
+    in property <[string]> games;
+    in property <string> heading;
+    in property <string> detail;
+    in property <string> winner;
+    in property <bool> winner-is-better;
+    in property <bool> testing;
+    in property <float> progress;
+    in property <[UiRow]> rows;
+    in property <string> count;
+    in property <string> note;
+    in property <bool> note-bad;
+    in property <bool> busy;
+    in property <string> adapter;
+    in property <string> in-use;
+    in property <bool> can-restore;
+    in property <bool> can-automate;
+    in property <int> theme;
+    in property <int> accent;
+    out property <bool> system-dark: Palette.color-scheme == ColorScheme.dark;
+
+    in-out property <bool> menu-open;
+    in-out property <bool> settings-open;
+    // Name of the entry being edited, empty for a new one.
+    in-out property <string> editing;
+    in-out property <bool> dialog-open;
+    in-out property <string> dialog-name;
+    in-out property <string> dialog-a;
+    in-out property <string> dialog-b;
+    in-out property <string> dialog-c;
+    in-out property <string> dialog-d;
+    in-out property <string> dialog-error;
+
+    callback drag;
+    callback resize(string);
+    callback minimize;
+    callback close-window;
+    callback flip-theme;
+    callback pick-theme(int);
+    callback pick-accent(int);
+    callback system-theme-changed;
+    callback address-edited;
+    callback pick-game(int);
+    callback test;
+    callback cancel;
+    callback use(string);
+    callback restore;
+    callback automate;
+    callback switched(string);
+    callback add;
+    callback edit(string);
+    callback save;
+    callback remove;
+
+    changed system-dark => { system-theme-changed(); }
+    changed address => { address-edited(); }
+    changed menu-open => { Ui.modal = menu-open || dialog-open; }
+    changed dialog-open => { Ui.modal = menu-open || dialog-open; }
+
+    property <int> hovered-row: -1;
+
+    VerticalLayout {
+        Rectangle {
+            background: settings-open ? Theme.bg : @linear-gradient(180deg, Theme.sky-top 0%, Theme.sky-middle 64%, Theme.sky-bottom 100%);
+            VerticalLayout {
+                Rectangle {
+                    height: 40px;
+                    TouchArea {
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { drag(); }
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 20px;
+                        spacing: 10px;
+                        Rectangle {
+                            width: 20px;
+                            Icon {
+                                width: 20px;
+                                height: 20px;
+                                source: @image-url("icons/logo-sun.svg");
+                                colorize: Theme.accent;
+                            }
+                            Icon {
+                                width: 20px;
+                                height: 20px;
+                                source: @image-url("icons/logo-line.svg");
+                            }
+                        }
+                        Text {
+                            text: "dnspick";
+                            font-size: 14px;
+                            font-weight: 600;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        HorizontalLayout {
+                            CaptionButton {
+                                icon: Theme.dark ? @image-url("icons/sun.svg") : @image-url("icons/moon.svg");
+                                label: Theme.dark ? "Switch to light theme" : "Switch to dark theme";
+                                clicked => { flip-theme(); }
+                            }
+                            CaptionButton {
+                                icon: @image-url("icons/gear.svg");
+                                label: settings-open ? "Close settings" : "Settings";
+                                active: settings-open;
+                                clicked => { settings-open = !settings-open; }
+                            }
+                            CaptionButton {
+                                icon: @image-url("icons/min.svg");
+                                icon-size: 11px;
+                                label: "Minimize";
+                                on-top: true;
+                                clicked => { minimize(); }
+                            }
+                            CaptionButton {
+                                icon: root.maximized ? @image-url("icons/restore.svg") : @image-url("icons/max.svg");
+                                icon-size: 11px;
+                                label: root.maximized ? "Restore" : "Maximize";
+                                on-top: true;
+                                clicked => { root.maximized = !root.maximized; }
+                            }
+                            CaptionButton {
+                                icon: @image-url("icons/close.svg");
+                                icon-size: 11px;
+                                label: "Close";
+                                danger: true;
+                                on-top: true;
+                                clicked => { close-window(); }
+                            }
+                        }
+                    }
+                }
+                if !settings-open: VerticalLayout {
+                    HorizontalLayout {
+                        padding-top: 2px;
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        spacing: 8px;
+                        Rectangle {
+                            height: 44px;
+                            horizontal-stretch: 1;
+                            HorizontalLayout {
+                                box := Input {
+                                    border-radius: 12px;
+                                    background: Theme.field;
+                                    pad: 16px;
+                                    weight: 500;
+                                    label: "Address to test";
+                                    placeholder: "Game server, website or URL";
+                                    text <=> address;
+                                    accepted => { test(); }
+                                }
+                            }
+                            games-button := Pressable {
+                                accessible-role: button;
+                                x: parent.width - self.width - 5px;
+                                height: 34px;
+                                width: games-row.preferred-width;
+                                border-radius: 8px;
+                                label: "Game shortcuts";
+                                background: self.hovered ? Theme.hover : Theme.sky-middle.with-alpha(0);
+                                clicked => { menu-open = true; }
+                                games-row := HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    spacing: 6px;
+                                    Text {
+                                        text: game;
+                                        font-size: 14px;
+                                        color: Theme.ink;
+                                        vertical-alignment: center;
+                                    }
+                                    Icon {
+                                        source: @image-url("icons/down.svg");
+                                        y: (games-button.height - self.height) / 2;
+                                    }
+                                }
+                            }
+                        }
+                        TextButton {
+                            text: testing ? "Cancel" : "Test";
+                            primary: !testing && !winner-is-better;
+                            height: 44px;
+                            min-width: 104px;
+                            border-radius: 12px;
+                            clicked => { if (testing) { cancel(); } else { test(); } }
+                        }
+                    }
+                    HorizontalLayout {
+                        padding: 14px;
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        spacing: 16px;
+                        min-height: 84px;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 3px;
+                            horizontal-stretch: 1;
+                            accessible-role: text;
+                            accessible-label: heading + ". " + detail;
+                            Text {
+                                text: heading;
+                                font-family: Theme.big;
+                                font-size: 21px;
+                                font-weight: 600;
+                                letter-spacing: -0.4px;
+                                color: Theme.ink;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: detail;
+                                font-size: 14px;
+                                font-weight: 500;
+                                color: Theme.sub;
+                                wrap: word-wrap;
+                            }
+                        }
+                        if winner != "" && !testing: VerticalLayout {
+                            alignment: center;
+                            TextButton {
+                                text: "Set " + winner;
+                                primary: winner-is-better;
+                                height: 40px;
+                                pad: 18px;
+                                enabled: !busy;
+                                clicked => { use(winner); }
+                            }
+                        }
+                    }
+                }
+            }
+            if testing && !settings-open: Rectangle {
+                x: 0;
+                y: parent.height - 3px;
+                height: 3px;
+                width: parent.width * progress;
+                background: Theme.ink;
+            }
+        }
+
+        if !settings-open: VerticalLayout {
+            padding: 14px;
+            padding-left: 20px;
+            padding-right: 20px;
+            spacing: 8px;
+            vertical-stretch: 1;
+            HorizontalLayout {
+                height: 32px;
+                spacing: 8px;
+                Text {
+                    text: "DNS servers";
+                    font-size: 16px;
+                    font-weight: 600;
+                    color: Theme.ink;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: count;
+                    font-size: 14px;
+                    color: Theme.ink2;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                SmallButton {
+                    text: "Add DNS";
+                    icon: @image-url("icons/add.svg");
+                    enabled: !testing;
+                    clicked => { add(); }
+                }
+            }
+            list-area := Rectangle {
+                vertical-stretch: 1;
+                property <int> columns: self.width < 640px ? 1 : 2;
+                property <length> row-width: (flick.width - (columns - 1) * 8px) / columns;
+                property <length> content: ceil(rows.length / columns) * 52px;
+                accessible-role: list;
+                accessible-label: "DNS servers";
+                flick := Flickable {
+                    x: -8px;
+                    width: parent.width + 16px;
+                    content-height: max(content, self.height);
+                    for row[i] in rows: Row {
+                        x: mod(i, columns) * (row-width + 8px);
+                        y: floor(i / columns) * 52px;
+                        width: row-width;
+                        height: 50px;
+                        entry: row;
+                        locked: testing;
+                        busy: root.busy;
+                        switched => { root.switched(row.name); }
+                        edit => { root.edit(row.name); }
+                        use => { root.use(row.name); }
+                        changed hovered => {
+                            if (self.hovered) { hovered-row = i; } else if (hovered-row == i) { hovered-row = -1; }
+                        }
+                        // Keeps the row with the keyboard focus in view.
+                        focused => {
+                            if (self.y + flick.content-y < 0) { flick.content-y = -self.y; }
+                            if (self.y + self.height + flick.content-y > flick.height) {
+                                flick.content-y = flick.height - self.y - self.height;
+                            }
+                        }
+                    }
+                }
+                if content > self.height: Rectangle {
+                    x: parent.width + 11px;
+                    width: 4px;
+                    border-radius: 2px;
+                    height: parent.height * (parent.height / content);
+                    y: parent.height * (-flick.content-y / content);
+                    background: Theme.press;
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                min-height: 38px;
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    if busy || note != "": Text {
+                        text: busy ? "Waiting for you to approve the Windows prompt" : note;
+                        font-size: 14px;
+                        font-weight: 500;
+                        color: busy ? Theme.ink2 : note-bad ? Theme.bad : Theme.ok;
+                        wrap: word-wrap;
+                        accessible-role: text;
+                    }
+                    if hovered-row >= 0 && hovered-row < rows.length && !busy && note == "": Text {
+                        text: rows[hovered-row].ips;
+                        font-size: 14px;
+                        color: Theme.ink2;
+                        wrap: word-wrap;
+                    }
+                    if hovered-row < 0 || busy || note != "": HorizontalLayout {
+                        spacing: 4px;
+                        Text {
+                            text: adapter;
+                            font-size: 14px;
+                            color: Theme.ink2;
+                        }
+                        Text {
+                            text: in-use;
+                            font-size: 14px;
+                            font-weight: 600;
+                            color: Theme.ink;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    SmallButton {
+                        text: "Restore previous";
+                        enabled: can-restore && !busy;
+                        clicked => { restore(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    SmallButton {
+                        text: "Automatic";
+                        enabled: can-automate && !busy;
+                        clicked => { automate(); }
+                    }
+                }
+            }
+        }
+
+        if settings-open: VerticalLayout {
+            padding: 28px;
+            padding-top: 16px;
+            spacing: 28px;
+            alignment: start;
+            HorizontalLayout {
+                padding-left: -8px;
+                spacing: 8px;
+                IconButton {
+                    icon: @image-url("icons/back.svg");
+                    label: "Back";
+                    clicked => { settings-open = false; }
+                }
+                Text {
+                    text: "Settings";
+                    font-family: Theme.big;
+                    font-size: 22px;
+                    font-weight: 600;
+                    letter-spacing: -0.4px;
+                    color: Theme.ink;
+                    vertical-alignment: center;
+                }
+            }
+            VerticalLayout {
+                spacing: 10px;
+                Text {
+                    text: "Theme";
+                    font-weight: 600;
+                    color: Theme.ink;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    for name[i] in ["Auto", "Light", "Dark"]: TextButton {
+                        text: name;
+                        label: name + (theme == i ? " theme, selected" : " theme");
+                        primary: theme == i;
+                        clicked => { pick-theme(i); }
+                    }
+                }
+            }
+            VerticalLayout {
+                spacing: 10px;
+                Text {
+                    text: "Accent color";
+                    font-weight: 600;
+                    color: Theme.ink;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    for choice[i] in [
+                        { name: "Sunset", from: #76243f, to: #ff8f70 },
+                        { name: "Rose", from: #682a62, to: #fd89a7 },
+                        { name: "Violet", from: #3b3c83, to: #d097f5 },
+                        { name: "Ocean", from: #024e63, to: #7eb5ff },
+                        { name: "Forest", from: #345002, to: #49ce95 },
+                    ]: Pressable {
+                        accessible-role: button;
+                        height: 36px;
+                        width: swatch.preferred-width;
+                        border-radius: 10px;
+                        label: choice.name + (accent == i ? " accent, selected" : " accent");
+                        background: accent == i ? Theme.button : self.hovered ? Theme.press : Theme.hover;
+                        clicked => { pick-accent(i); }
+                        swatch := HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 16px;
+                            spacing: 8px;
+                            Rectangle {
+                                width: 18px;
+                                height: 18px;
+                                y: 9px;
+                                border-radius: 9px;
+                                background: @linear-gradient(180deg, choice.from 0%, choice.to 100%);
+                            }
+                            Text {
+                                text: choice.name;
+                                font-weight: 500;
+                                color: accent == i ? Theme.on-button : Theme.ink;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                spacing: 10px;
+                Text {
+                    text: "About";
+                    font-weight: 600;
+                    color: Theme.ink;
+                }
+                Text {
+                    text: "dnspick is free and open source. It sends nothing about you anywhere: lookups go only to the DNS servers being tested.";
+                    color: Theme.ink2;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: "Its own code is under MIT or Apache 2.0. This window is made with Slint under GPL 3.0, so this program as a whole is under GPL 3.0. The fonts Figtree and Unbounded are under the SIL Open Font License 1.1.";
+                    color: Theme.ink2;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+
+    if menu-open: TouchArea {
+        clicked => { menu-open = false; }
+        menu-keys := FocusScope {
+            focus-on-tab-navigation: false;
+            init => { self.focus(); }
+            key-pressed(e) => {
+                if (e.text == Key.Escape) { menu-open = false; return accept; }
+                reject
+            }
+            Rectangle {
+                x: parent.width - self.width - 132px;
+                y: 96px;
+                width: 290px;
+                height: menu.preferred-height;
+                border-radius: 14px;
+                background: Theme.bg;
+                border-width: 1px;
+                border-color: Theme.press;
+                TouchArea { }
+                menu := VerticalLayout {
+                    padding: 6px;
+                    for name[i] in games: Pressable {
+                        accessible-role: button;
+                        height: 34px;
+                        border-radius: 9px;
+                        ring-inset: 0px;
+                        label: name;
+                        on-top: true;
+                        background: self.hovered ? Theme.hover : transparent;
+                        clicked => { menu-open = false; pick-game(i); }
+                        Text {
+                            x: 12px;
+                            text: name;
+                            color: Theme.ink;
+                        }
+                    }
+                    HorizontalLayout {
+                        padding: 6px;
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        Text {
+                            text: "Epic's ping servers for each region. Close to a real match, but not the exact server";
+                            font-size: 13px;
+                            color: Theme.ink3;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if dialog-open: Rectangle {
+        y: 40px;
+        height: root.height - 40px;
+        background: Theme.dark ? #0a0409a6 : #2b102059;
+        TouchArea { }
+        Rectangle {
+            width: min(460px, parent.width - 32px);
+            height: form.preferred-height;
+            border-radius: 18px;
+            background: Theme.bg;
+            form := VerticalLayout {
+                padding: 24px;
+                spacing: 16px;
+                Text {
+                    text: editing == "" ? "Add DNS" : "Edit DNS";
+                    font-family: Theme.big;
+                    font-size: 20px;
+                    font-weight: 600;
+                    letter-spacing: -0.4px;
+                    color: Theme.ink;
+                }
+                first := Field {
+                    label: "Name";
+                    text <=> dialog-name;
+                    init => { self.take-focus(); }
+                    accepted => { save(); }
+                    escaped => { dialog-open = false; }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    Field { label: "First IPv4"; text <=> dialog-a; width: (parent.width - 12px) / 2; accepted => { save(); } escaped => { dialog-open = false; } }
+                    Field { label: "Second IPv4, optional"; text <=> dialog-b; width: (parent.width - 12px) / 2; accepted => { save(); } escaped => { dialog-open = false; } }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    Field { label: "First IPv6, optional"; text <=> dialog-c; width: (parent.width - 12px) / 2; accepted => { save(); } escaped => { dialog-open = false; } }
+                    Field { label: "Second IPv6, optional"; text <=> dialog-d; width: (parent.width - 12px) / 2; accepted => { save(); } escaped => { dialog-open = false; } }
+                }
+                if dialog-error != "": Text {
+                    text: dialog-error;
+                    font-size: 14px;
+                    font-weight: 500;
+                    color: Theme.bad;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    if editing != "": TextButton {
+                        text: "Remove";
+                        text-color: Theme.bad;
+                        on-top: true;
+                        clicked => { remove(); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    TextButton {
+                        text: "Cancel";
+                        on-top: true;
+                        clicked => { dialog-open = false; }
+                    }
+                    TextButton {
+                        text: editing == "" ? "Add DNS" : "Save";
+                        primary: true;
+                        on-top: true;
+                        clicked => { save(); }
+                    }
+                }
+            }
+        }
+    }
+
+    if !root.maximized: Grip { edge: "n"; x: 8px; y: 0; width: parent.width - 16px; height: 4px; mouse-cursor: ns-resize; resize(e) => { root.resize(e); } }
+    if !root.maximized: Grip { edge: "s"; x: 8px; y: parent.height - 4px; width: parent.width - 16px; height: 4px; mouse-cursor: ns-resize; resize(e) => { root.resize(e); } }
+    if !root.maximized: Grip { edge: "w"; x: 0; y: 8px; width: 4px; height: parent.height - 16px; mouse-cursor: ew-resize; resize(e) => { root.resize(e); } }
+    if !root.maximized: Grip { edge: "e"; x: parent.width - 4px; y: 8px; width: 4px; height: parent.height - 16px; mouse-cursor: ew-resize; resize(e) => { root.resize(e); } }
+    if !root.maximized: Grip { edge: "nw"; x: 0; y: 0; width: 8px; height: 8px; mouse-cursor: nwse-resize; resize(e) => { root.resize(e); } }
+    if !root.maximized: Grip { edge: "ne"; x: parent.width - 8px; y: 0; width: 8px; height: 8px; mouse-cursor: nesw-resize; resize(e) => { root.resize(e); } }
+    if !root.maximized: Grip { edge: "sw"; x: 0; y: parent.height - 8px; width: 8px; height: 8px; mouse-cursor: nesw-resize; resize(e) => { root.resize(e); } }
+    if !root.maximized: Grip { edge: "se"; x: parent.width - 8px; y: parent.height - 8px; width: 8px; height: 8px; mouse-cursor: nwse-resize; resize(e) => { root.resize(e); } }
+}
