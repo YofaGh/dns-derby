@@ -69,10 +69,10 @@ Copy-Item "$Dist/dns-derby-portable-x64.zip*" $served
 $server = Start-Process python -ArgumentList '-m', 'http.server', '8765', '--bind', '127.0.0.1', '-d', $served -PassThru
 $env:DNS_DERBY_BASE_URL = 'http://127.0.0.1:8765'
 # In Windows PowerShell, the way most people run it. Returns whether it worked.
+# Called directly: through Start-Process it would get PowerShell 7's module folders and miss commands.
 function Invoke-Script([string[]]$More) {
-    $p = Start-Process powershell -Wait -PassThru -NoNewWindow -ArgumentList (
-        @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$Dist\install.ps1") + $More | Where-Object { $_ })
-    $p.ExitCode -eq 0
+    powershell -NoProfile -ExecutionPolicy Bypass -File "$Dist\install.ps1" @More | Out-Host
+    $LASTEXITCODE -eq 0
 }
 try {
     Start-Sleep 3
