@@ -15,8 +15,8 @@ Needed first: it ends up in the program files, settings folders, installer, regi
 - The admin copy that changes the DNS must run before this check, or Set would stop working. The CLI and TUI stay unlimited.
 - Done when: starting it twice leaves one window, in front, also when it was minimized, and Set still works.
 
-## 3. Icon
-- Final icon for the name, also readable at 16 px.
+## 3. Icon (done)
+- A letter D cut into three racing lanes, the middle one ahead. Drawn separately for each size in `icon.ico`.
 - No tray, decided with the owner: the app is opened, used and closed, and nothing has to keep running. Closing the window quits.
 - Done when: the exe, taskbar and title bar show the new icon and it is clear at every size.
 
