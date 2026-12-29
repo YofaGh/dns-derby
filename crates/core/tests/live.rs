@@ -50,4 +50,6 @@ async fn an_ip_needs_no_dns() {
     let (report, _) = run("1.1.1.1", builtin()).await;
     assert_eq!(report.ranking.verdict, Verdict::None(NoVerdict::IpAddress));
     assert!(report.ip_link.is_some());
+    let (with_dns, _) = run("example.com", builtin()).await;
+    assert_eq!(report.interception, with_dns.interception);
 }

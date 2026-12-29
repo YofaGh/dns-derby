@@ -84,11 +84,7 @@ pub async fn run_test(target: Target, servers: Vec<DnsServer>, tx: UnboundedSend
     let servers = to_test(servers, &effective);
     send(Event::Started(servers.iter().map(|(s, _)| s.name.clone()).collect()));
 
-    let (dns_answered, pinged) = tokio::join!(
-        query((NOBODY, 53).into(), "example.com", RecordType::A, PROBE_TIMEOUT),
-        ping_once(NOBODY)
-    );
-    let interception = interception(dns_answered != Reply::Failed, pinged.is_some(), through_tunnel);
+    let interception = probe(through_tunnel).await;
 
     let mut lookups = JoinSet::new();
     for (row, (server, _)) in servers.iter().enumerate() {
@@ -171,9 +167,61 @@ pub fn rerank(report: &Report, active: &[String]) -> Ranking {
     ranking
 }
 
+/// The result in words, the same in every program.
+pub fn verdict_text(report: &Report) -> String {
+    let (target, name) = (&report.target, |i: usize| &report.rows[i].name);
+    match report.ranking.verdict {
+        Verdict::Best(i) => {
+            let broken = report.rows.iter().any(|r| r.is_current && r.answer != Answer::Ok);
+            let note = if broken { " Your current DNS gave no usable answer." } else { "" };
+            format!("Best for {target}: {}.{note}", name(i))
+        }
+        Verdict::KeepCurrent => {
+            format!("Keep your current DNS. Nothing else gives you a better connection to {target}.")
+        }
+        Verdict::NoRealDifference { quickest } => format!(
+            "No real difference for {target}. Your connection is as good as with any other DNS. {} only answers \
+             lookups quicker.",
+            name(quickest)
+        ),
+        Verdict::ReplyOnly { quickest } => format!(
+            "We couldn't compare the connection, because {target} doesn't answer ping or connections. {} answers \
+             lookups quickest.",
+            name(quickest)
+        ),
+        Verdict::None(NoVerdict::Intercepted) => match report.interception {
+            Some(Interception::Vpn) => {
+                "A VPN is answering instead of the DNS servers, so these numbers aren't real. Turn it off and test again."
+            }
+            _ => "Something in your network is answering instead of the DNS servers, so these numbers aren't real.",
+        }
+        .into(),
+        Verdict::None(NoVerdict::IpAddress) => {
+            format!("DNS doesn't apply to an IP address. {target} is reached directly, whichever DNS you use.")
+        }
+        Verdict::None(NoVerdict::NameNotFound) => format!("{target} doesn't exist. Check the spelling."),
+        Verdict::None(NoVerdict::NoDnsReachable) => {
+            "We couldn't reach any DNS server. Check your internet connection.".into()
+        }
+        Verdict::None(NoVerdict::NothingUsable) => {
+            format!("No DNS server gave a usable address for {target}. It may be blocked or offline.")
+        }
+    }
+}
+
+/// Whether something on the way answers in place of the real servers.
+async fn probe(tunnel: bool) -> Option<Interception> {
+    let (dns, ping) = tokio::join!(
+        query((NOBODY, 53).into(), "example.com", RecordType::A, PROBE_TIMEOUT),
+        ping_once(NOBODY)
+    );
+    interception(dns != Reply::Failed, ping.is_some(), tunnel)
+}
+
 async fn test_ip(ip: IpAddr, target: &Target) -> Report {
     let through_tunnel =
         spawn_blocking(|| platform::route_uses_tunnel().unwrap_or(false)).await.unwrap_or(false);
+    let interception = probe(through_tunnel).await;
     let ip_link = match summarize(&ping_many(ip, |_| {}).await) {
         Some(link) => Some(link),
         None => tcp_link(ip, connect_port(target)).await,
@@ -182,7 +230,7 @@ async fn test_ip(ip: IpAddr, target: &Target) -> Report {
         target: ip.to_string(),
         rows: Vec::new(),
         ranking: Ranking::none(0, NoVerdict::IpAddress),
-        interception: None,
+        interception,
         through_tunnel,
         ip_link,
     }
@@ -426,5 +474,46 @@ mod tests {
         assert_eq!((ranking.verdict, ranking.order, ranking.top), (Verdict::Best(2), vec![2, 1, 0], 1));
         let all = rerank(&report, &["A".into(), "B".into(), "C".into()]);
         assert_eq!(all, report.ranking);
+    }
+
+    fn text(verdict: Verdict, change: impl FnOnce(&mut Report)) -> String {
+        let mut report = report(&[("A", 20.0), ("B", 90.0)]);
+        report.ranking.verdict = verdict;
+        change(&mut report);
+        verdict_text(&report)
+    }
+
+    #[test]
+    fn says_the_verdict() {
+        let plain = |v| text(v, |_| {});
+        assert_eq!(plain(Verdict::Best(0)), "Best for x: A.");
+        assert!(plain(Verdict::KeepCurrent).contains("Keep your current DNS"));
+        let same = plain(Verdict::NoRealDifference { quickest: 1 });
+        assert!(same.contains("No real difference") && same.contains('B'), "{same}");
+        let reply_only = plain(Verdict::ReplyOnly { quickest: 1 });
+        assert!(reply_only.contains("couldn't compare the connection") && reply_only.contains('B'));
+        assert!(!reply_only.to_lowercase().contains("best"));
+        let none = |why| plain(Verdict::None(why));
+        assert!(none(NoVerdict::IpAddress).contains("DNS doesn't apply to an IP address"));
+        assert!(none(NoVerdict::NameNotFound).contains("doesn't exist"));
+        assert!(none(NoVerdict::NoDnsReachable).contains("couldn't reach any DNS server"));
+        assert!(!none(NoVerdict::NothingUsable).is_empty());
+    }
+
+    #[test]
+    fn says_when_the_current_dns_is_broken() {
+        let broken = text(Verdict::Best(0), |r| {
+            r.rows[1].is_current = true;
+            r.rows[1].answer = Answer::Blocked;
+        });
+        assert!(broken.contains("Your current DNS gave no usable answer"), "{broken}");
+    }
+
+    #[test]
+    fn says_who_intercepts() {
+        let by = |who| text(Verdict::None(NoVerdict::Intercepted), |r| r.interception = Some(who));
+        assert!(by(Interception::Vpn).contains("VPN"));
+        let network = by(Interception::Network);
+        assert!(network.contains("your network") && !network.contains("VPN"), "{network}");
     }
 }

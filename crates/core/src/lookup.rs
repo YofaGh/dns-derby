@@ -163,7 +163,7 @@ mod tests {
         let address = socket.local_addr().unwrap();
         tokio::spawn(async move {
             let mut buffer = [0; 1500];
-            for n in 0.. {
+            for n in 0..100 {
                 let (size, from) = socket.recv_from(&mut buffer).await.unwrap();
                 for reply in respond(n, &Message::from_vec(&buffer[..size]).unwrap()) {
                     socket.send_to(&reply.to_vec().unwrap(), from).await.unwrap();
