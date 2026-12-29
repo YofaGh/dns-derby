@@ -240,26 +240,32 @@ fn connect_port(target: &Target) -> u16 {
     target.port.unwrap_or(if target.scheme == Scheme::Http { 80 } else { 443 })
 }
 
-/// The servers to test and whether each is the one in use, which is always included.
-fn to_test(all: Vec<DnsServer>, effective: &[IpAddr]) -> Vec<(DnsServer, bool)> {
+/// The address Windows asks first, and which listed server it belongs to.
+pub fn in_use(all: &[DnsServer], effective: &[IpAddr]) -> Option<(IpAddr, Option<usize>)> {
     let real = |ip: &&IpAddr| match ip {
         IpAddr::V4(_) => true,
         // Windows lists placeholder fec0:: servers when it has no IPv6 DNS.
         IpAddr::V6(v6) => !matches!(v6.segments()[0] & 0xffc0, 0xfe80 | 0xfec0),
     };
-    let current = effective.iter().find(|ip| ip.is_ipv4()).or_else(|| effective.iter().find(real)).copied();
-    let lists = |s: &DnsServer, ip| match ip {
+    let ip = *effective.iter().find(|ip| ip.is_ipv4()).or_else(|| effective.iter().find(real))?;
+    let lists = |s: &DnsServer| match ip {
         IpAddr::V4(ip) => s.v4.contains(&ip),
         IpAddr::V6(ip) => s.v6.contains(&ip),
     };
-    let in_use = current.and_then(|ip| all.iter().position(|s| lists(s, ip)));
+    Some((ip, all.iter().position(lists)))
+}
+
+/// The servers to test and whether each is the one in use, which is always included.
+fn to_test(all: Vec<DnsServer>, effective: &[IpAddr]) -> Vec<(DnsServer, bool)> {
+    let current = in_use(&all, effective);
+    let listed = current.and_then(|(_, index)| index);
     let mut rows: Vec<_> = all
         .into_iter()
         .enumerate()
-        .map(|(i, s)| (s, in_use == Some(i)))
+        .map(|(i, s)| (s, listed == Some(i)))
         .filter(|(s, current)| s.enabled || *current)
         .collect();
-    if let (Some(ip), None) = (current, in_use) {
+    if let Some((ip, None)) = current {
         let (v4, v6) = match ip {
             IpAddr::V4(ip) => (vec![ip], vec![]),
             IpAddr::V6(ip) => (vec![], vec![ip]),
