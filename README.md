@@ -15,7 +15,10 @@ Give it a game server, website, link or IP. DNS Derby tests **that address** thr
 It doesn't only time how fast each DNS answers. It also pings the servers each DNS sends you to, because that's the connection you play on.
 
 <p align="center">
-  <img src="docs/screenshot.png" alt="The DNS Derby window: an address to test, the result, and the list of DNS servers" width="760">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/screenshot-light.png">
+    <img src="docs/screenshot-dark.png" alt="The DNS Derby window after a test of Fortnite EU. It says to keep your DNS, because every DNS that replied leads to the same ping" width="760">
+  </picture>
 </p>
 
 ## Features

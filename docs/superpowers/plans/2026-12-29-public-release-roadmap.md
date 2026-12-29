@@ -43,7 +43,7 @@ Same three ways as VKS:
 - No update while a test or a DNS change is running, and no test while an update downloads.
 - Checked: a real swap from a local copy of a release, a damaged download, and in CI an MSI upgrade started by the update code. Not yet: an update from GitHub itself, which needs two full releases.
 
-## 7. README
+## 7. README (done, v0.1.0 not published yet)
 Last, because it shows the final name, look and install commands. Same shape as VKS: banner, badges, one-paragraph pitch, light and dark screenshot, features, install, quick start, "How it decides" table, limits, settings and updates, build, releasing, license. Keep the part on what DNS can't do for games. The screenshots show a real test with the VPN off.
 
 Then tag v0.1.0.
