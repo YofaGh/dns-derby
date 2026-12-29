@@ -47,3 +47,9 @@ Same three ways as VKS:
 Last, because it shows the final name, look and install commands. Same shape as VKS: banner, badges, one-paragraph pitch, light and dark screenshot, features, install, quick start, "How it decides" table, limits, settings and updates, build, releasing, license. Keep the part on what DNS can't do for games. The screenshots show a real test with the VPN off.
 
 Then tag v0.1.0.
+
+## Later
+Ideas for after v0.1.0, not designed yet. Each one gets its own plan first.
+
+- **Clickable TUI.** Use the mouse in the terminal version: click a DNS to select it, its switch, the address, the games and the keys at the bottom, and scroll the list. Every key keeps working. While the app listens to the mouse, selecting text needs Shift in most terminals, so say so in the help.
+- **Interactive CLI (to decide).** Suggestion: no menus, because the TUI already does that. Only ask "Set Cloudflare now? [y/N]" after a test with a winner, and only when a person is at the terminal: never with `--json`, in a pipe or in a script.
