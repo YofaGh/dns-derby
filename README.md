@@ -4,7 +4,7 @@ Give it a game server, website, link or IP. It tests that address through every 
 
 ![The dnspick window](docs/screenshot.png)
 
-Windows only for now, with three programs that share the same list and settings:
+For Windows 10 (version 2004 or later) and Windows 11, with three programs that share the same list and settings:
 
 | Program | What it is |
 |---|---|
@@ -60,7 +60,7 @@ To build, install [Rust](https://rustup.rs) and run `cargo build --release`. The
 
 ## Privacy
 
-dnspick has no accounts, ads or tracking. A test sends the name you typed to the DNS servers that are switched on and to your current one, and pings the servers they answer with. Your own DNS entries and settings stay in `%APPDATA%\dnspick`, and the backup for undoing in `%ProgramData%\dnspick`.
+dnspick has no accounts, ads or tracking. A test sends the name you typed to the DNS servers that are switched on and to your current one, and pings the servers they answer with, or connects to them when that is needed to check them. It also asks 192.0.2.1, an address that nobody owns, to notice a VPN that fakes answers. Your own DNS entries and settings stay in `%APPDATA%\dnspick`, and the backup for undoing in `%ProgramData%\dnspick`.
 
 ## License
 

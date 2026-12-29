@@ -519,7 +519,7 @@ export component AppWindow inherits Window {
                     alignment: center;
                     SmallButton {
                         text: "Restore previous";
-                        enabled: can-restore && !busy;
+                        enabled: can-restore && !busy && !testing;
                         clicked => { restore(); }
                     }
                 }
@@ -527,7 +527,7 @@ export component AppWindow inherits Window {
                     alignment: center;
                     SmallButton {
                         text: "Automatic";
-                        enabled: can-automate && !busy;
+                        enabled: can-automate && !busy && !testing;
                         clicked => { automate(); }
                     }
                 }

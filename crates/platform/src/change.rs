@@ -28,10 +28,10 @@ impl fmt::Display for ChangeError {
             Self::Declined => "Cancelled. Nothing was changed",
             Self::NoBackup => "There is no previous DNS to go back to",
             Self::BackupFailed => "Nothing was changed, because the previous DNS couldn't be saved first",
-            Self::AdapterGone => "Nothing was changed, because the network adapter is gone",
+            Self::AdapterGone => "Nothing was changed, because this network adapter isn't connected any more",
             Self::RolledBack => "Windows didn't accept the change, so the DNS was put back as it was",
             Self::RollbackFailed => {
-                "The change failed and the DNS couldn't be put back. Check it in Windows network settings"
+                "The change failed and the DNS couldn't be put back. Try restoring the previous DNS"
             }
             Self::Other(code) => return write!(f, "Windows reported error {code}. Nothing was changed"),
         };

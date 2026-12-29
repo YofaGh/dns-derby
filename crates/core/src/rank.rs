@@ -157,7 +157,10 @@ pub fn rank(rows: &[Row], intercepted: bool) -> Ranking {
 
 fn why_nothing(rows: &[Row]) -> NoVerdict {
     let any = |answers: &[Answer]| rows.iter().any(|r| answers.contains(&r.answer));
-    if any(&[Answer::Unconfirmed, Answer::Blocked, Answer::Unreachable]) {
+    let doubtful = rows.iter().filter(|r| matches!(r.answer, Answer::Unconfirmed | Answer::Blocked)).count();
+    if missing(rows) && doubtful <= 1 && !any(&[Answer::Unreachable]) {
+        NoVerdict::NameNotFound
+    } else if any(&[Answer::Unconfirmed, Answer::Blocked, Answer::Unreachable]) {
         NoVerdict::NothingUsable
     } else if any(&[Answer::NotFound]) {
         NoVerdict::NameNotFound
@@ -212,11 +215,17 @@ pub fn mark_overlap(rows: &mut [Row]) {
     }
 }
 
-/// Usable rows that share no IP with the others, while at least two others agree.
+/// Whether at least two servers say that the name doesn't exist.
+fn missing(rows: &[Row]) -> bool {
+    rows.iter().filter(|r| r.answer == Answer::NotFound).count() >= 2
+}
+
+/// Usable rows that share no IP with the others, while at least two others agree. Also a single usable row
+/// when the others say the name doesn't exist: some providers send typos to a page of their own.
 pub fn needs_confirming(rows: &[Row]) -> Vec<usize> {
     let (agree, alone): (Vec<usize>, Vec<usize>) =
         (0..rows.len()).filter(|&i| rows[i].answer == Answer::Ok).partition(|&i| shares_ip(rows, i));
-    if agree.is_empty() { Vec::new() } else { alone }
+    if !agree.is_empty() || alone.len() == 1 && missing(rows) { alone } else { Vec::new() }
 }
 
 #[cfg(test)]
@@ -335,6 +344,13 @@ mod tests {
         assert_eq!(verdict(&rows(&[Blocked, Blocked])), Verdict::None(NoVerdict::NothingUsable));
         assert_eq!(verdict(&rows(&[NotFound, Blocked])), Verdict::None(NoVerdict::NothingUsable));
         assert_eq!(verdict(&rows(&[NotFound, Unconfirmed])), Verdict::None(NoVerdict::NothingUsable));
+        // A provider that sends typos to its own page doesn't make the name exist.
+        assert_eq!(
+            verdict(&rows(&[NotFound, NotFound, Unconfirmed])),
+            Verdict::None(NoVerdict::NameNotFound)
+        );
+        let several = rows(&[NotFound, NotFound, Blocked, Blocked]);
+        assert_eq!(verdict(&several), Verdict::None(NoVerdict::NothingUsable));
     }
 
     #[test]
@@ -361,5 +377,9 @@ mod tests {
         assert_eq!(needs_confirming(&[with_ips(&[1]), with_ips(&[1]), with_ips(&[2])]), [2]);
         assert!(needs_confirming(&[with_ips(&[1]), with_ips(&[2]), with_ips(&[3])]).is_empty());
         assert!(needs_confirming(&[with_ips(&[1])]).is_empty());
+        let missing = || answering(Answer::NotFound, with_ips(&[]));
+        assert_eq!(needs_confirming(&[missing(), with_ips(&[1]), missing()]), [1]);
+        assert!(needs_confirming(&[missing(), with_ips(&[1])]).is_empty());
+        assert!(needs_confirming(&[missing(), missing(), with_ips(&[1]), with_ips(&[2])]).is_empty());
     }
 }

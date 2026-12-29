@@ -3,7 +3,7 @@
 use std::io;
 use std::net::IpAddr;
 
-use dnspick_platform::{self as platform, Adapter, Change};
+use dnspick_platform::{self as platform, Adapter, Change, ChangeError};
 
 use crate::rank::{Row, Verdict, rank};
 use crate::run::{Event, Report, in_use};
@@ -33,6 +33,13 @@ impl Network {
             adapter,
         })
     }
+}
+
+/// Makes a change, unless the computer has moved to another network since it was shown. Blocks.
+pub fn apply_change(change: &Change) -> (Result<(), ChangeError>, Option<Network>) {
+    let connected = platform::active_adapter().is_ok_and(|a| a.id.eq_ignore_ascii_case(change.adapter()));
+    let result = if connected { platform::apply(change) } else { Err(ChangeError::AdapterGone) };
+    (result, Network::read().ok())
 }
 
 /// A change of the DNS as the user asks for it.
@@ -314,6 +321,13 @@ mod tests {
     }
     fn names(m: &Model) -> Vec<String> {
         m.items().into_iter().map(|i| i.name).collect()
+    }
+
+    #[test]
+    fn a_change_for_another_network_is_not_made() {
+        // The user moved from a dock to Wi-Fi: the shown adapter isn't the connected one any more.
+        let adapter = "{0A1B2C3D-0001-0203-0405-060708090A0B}".to_owned();
+        assert_eq!(apply_change(&Change::Automatic { adapter }).0, Err(ChangeError::AdapterGone));
     }
 
     #[test]

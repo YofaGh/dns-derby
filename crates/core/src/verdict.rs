@@ -24,6 +24,16 @@ pub fn headline(report: &Report) -> String {
 
 /// The result as one plain statement and the detail behind it, which can be empty.
 pub fn explain(report: &Report) -> (String, String) {
+    let (title, mut detail) = explain_verdict(report);
+    let compared = !matches!(report.ranking.verdict, Verdict::None(_));
+    if report.through_tunnel && compared {
+        let space = if detail.is_empty() { "" } else { " " };
+        detail += &format!("{space}A VPN is on, so this is only true for the connection through it.");
+    }
+    (title, detail)
+}
+
+fn explain_verdict(report: &Report) -> (String, String) {
     let (target, name) = (&report.target, |i: usize| &report.rows[i].name);
     let (title, detail) = match report.ranking.verdict {
         Verdict::Best(i) => return (format!("Best for {target}: {}", name(i)), gain(report, i)),
@@ -40,7 +50,7 @@ pub fn explain(report: &Report) -> (String, String) {
         Verdict::ReplyOnly { quickest } => (
             "We couldn't compare the connection",
             format!(
-                "{target} doesn't answer ping or connections. {} answers lookups quickest.",
+                "The servers for {target} can't all be measured the same way. {} answers lookups quickest.",
                 name(quickest)
             ),
         ),
@@ -60,6 +70,12 @@ pub fn explain(report: &Report) -> (String, String) {
         }
         Verdict::None(NoVerdict::NoDnsReachable) => {
             ("We couldn't reach any DNS server", "Check your internet connection.".into())
+        }
+        Verdict::None(NoVerdict::NothingUsable)
+            if report.rows.iter().any(|r| r.answer == Answer::Unreachable) =>
+        {
+            let title = format!("{target} doesn't answer ping or connections");
+            return (title, "So the DNS servers can't be compared for it.".into());
         }
         Verdict::None(NoVerdict::NothingUsable) => {
             ("No DNS server gave a usable address", format!("{target} may be blocked or offline."))
@@ -204,6 +220,23 @@ mod tests {
         assert!(than(|r| r.answer = Answer::Blocked).contains("Your current DNS gave no usable answer"));
         let loss = than(|r| r.ping = Some(Link { loss_pct: 12.5, latency_ms: 20.0 }));
         assert!(loss.contains("0% instead of 12.5% loss"), "{loss}");
+    }
+
+    #[test]
+    fn says_when_a_vpn_carried_the_test() {
+        let through = |v| text(v, |r| r.through_tunnel = true);
+        assert!(through(Verdict::Best(0)).contains("VPN"));
+        assert!(through(Verdict::KeepCurrent).contains("VPN"));
+        assert!(!through(Verdict::None(NoVerdict::NoDnsReachable)).contains("VPN"));
+    }
+
+    #[test]
+    fn silent_servers_are_not_called_blocked() {
+        let silent =
+            text(Verdict::None(NoVerdict::NothingUsable), |r| r.rows[0].answer = Answer::Unreachable);
+        assert!(silent.contains("doesn't answer ping or connections") && !silent.contains("blocked"));
+        let mixed = text(Verdict::ReplyOnly { quickest: 0 }, |_| {});
+        assert!(!mixed.contains("doesn't answer"), "{mixed}");
     }
 
     #[test]

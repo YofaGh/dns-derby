@@ -8,7 +8,7 @@ use std::error::Error;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use dnspick_core::model::{DnsChange, Item, Model, Network};
+use dnspick_core::model::{DnsChange, Item, Model, Network, apply_change};
 use dnspick_core::rank::Verdict;
 use dnspick_core::run::{Event, Report, run_test};
 use dnspick_core::servers::{DnsServer, ServerStore, StoreError, presets};
@@ -169,8 +169,8 @@ impl App {
         self.busy = Some(what);
         let tx = self.tx.clone();
         self.runtime.spawn_blocking(move || {
-            let result = platform::apply(&change);
-            let _ = tx.send(Msg::Changed(result, Network::read().ok()));
+            let (result, network) = apply_change(&change);
+            let _ = tx.send(Msg::Changed(result, network));
         });
     }
 

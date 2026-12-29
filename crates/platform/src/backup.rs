@@ -11,6 +11,9 @@ use crate::{Change, DnsState, FamilyDns};
 pub(crate) struct Entry {
     pub original: DnsState,
     pub last_applied: DnsState,
+    /// Saved before a change and not cleared since, so the settings may be half changed.
+    #[serde(default)]
+    pub pending: bool,
 }
 
 /// One entry per adapter ID.
@@ -19,7 +22,7 @@ pub(crate) type Backups = BTreeMap<String, Entry>;
 /// If the settings aren't what the tool last applied, someone changed them since, so those are kept instead.
 fn original_to_keep(existing: Option<&Entry>, now: &DnsState) -> DnsState {
     match existing {
-        Some(entry) if entry.last_applied == *now => entry.original.clone(),
+        Some(entry) if entry.pending || entry.last_applied == *now => entry.original.clone(),
         _ => now.clone(),
     }
 }
@@ -34,10 +37,11 @@ pub(crate) fn plan(change: &Change, existing: Option<&Entry>, now: &DnsState) ->
         Change::Automatic { .. } => DnsState::default(),
         Change::Restore { .. } => {
             let entry = existing?;
-            return Some((entry.original.clone(), entry.clone()));
+            return Some((entry.original.clone(), Entry { pending: true, ..entry.clone() }));
         }
     };
-    let entry = Entry { original: original_to_keep(existing, now), last_applied: target.clone() };
+    let entry =
+        Entry { original: original_to_keep(existing, now), last_applied: target.clone(), pending: true };
     Some((target, entry))
 }
 
@@ -74,7 +78,10 @@ mod tests {
         Change::Set { adapter: ID.into(), v4: vec![ip.into()], v6: vec![] }
     }
     fn entry(original: &str, last_applied: &str) -> Entry {
-        Entry { original: dns(original), last_applied: dns(last_applied) }
+        Entry { original: dns(original), last_applied: dns(last_applied), pending: false }
+    }
+    fn pending(original: &str, last_applied: &str) -> Entry {
+        Entry { pending: true, ..entry(original, last_applied) }
     }
 
     #[test]
@@ -86,15 +93,21 @@ mod tests {
     }
 
     #[test]
+    fn a_change_that_broke_off_keeps_the_original() {
+        let unfinished = pending("9.9.9.9", "1.1.1.1");
+        assert_eq!(original_to_keep(Some(&unfinished), &DnsState::default()), dns("9.9.9.9"));
+    }
+
+    #[test]
     fn plans_each_change() {
         let old = entry("9.9.9.9", "1.1.1.1");
         let now = dns("1.1.1.1");
         assert_eq!(
             plan(&set([8, 8, 8, 8]), Some(&old), &now),
-            Some((dns("8.8.8.8"), entry("9.9.9.9", "8.8.8.8")))
+            Some((dns("8.8.8.8"), pending("9.9.9.9", "8.8.8.8")))
         );
         let automatic = Change::Automatic { adapter: ID.into() };
-        let kept = Entry { original: dns("9.9.9.9"), last_applied: DnsState::default() };
+        let kept = Entry { original: dns("9.9.9.9"), last_applied: DnsState::default(), pending: true };
         assert_eq!(plan(&automatic, Some(&old), &now), Some((DnsState::default(), kept)));
         let restore = Change::Restore { adapter: ID.into() };
         assert_eq!(plan(&restore, None, &now), None);

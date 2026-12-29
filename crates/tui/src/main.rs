@@ -5,7 +5,7 @@ mod ui;
 
 use std::error::Error;
 
-use dnspick_core::model::{Model, Network};
+use dnspick_core::model::{Model, Network, apply_change};
 use dnspick_core::run::run_test;
 use dnspick_core::servers::{ServerStore, StoreError};
 use dnspick_core::settings::{Settings, Theme, palette};
@@ -23,7 +23,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         std::process::exit(code);
     }
     let store = ServerStore::open_default()?;
-    let app = App::new(Model::new(store.all()?, Network::read().ok()));
+    let servers = store.all().unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(1);
+    });
+    let app = App::new(Model::new(servers, Network::read().ok()));
     // Also puts the terminal back if the program panics.
     let mut terminal = ratatui::try_init()?;
     let result = run(&mut terminal, app, &store).await;
@@ -74,8 +78,8 @@ async fn run(
                 Some(Action::Apply(change)) => {
                     let tx = tx.clone();
                     spawn_blocking(move || {
-                        let result = platform::apply(&change);
-                        let _ = tx.send(Some(Msg::Changed(result, Network::read().ok())));
+                        let (result, network) = apply_change(&change);
+                        let _ = tx.send(Some(Msg::Changed(result, network)));
                     });
                 }
                 Some(Action::Save(change)) => {

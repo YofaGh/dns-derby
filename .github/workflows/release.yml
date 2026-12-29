@@ -17,7 +17,7 @@ jobs:
         run: |
           $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME doesn't match Cargo.toml version $v" }
-      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup update stable --no-self-update
       - run: cargo test --locked --workspace
       - run: cargo build --locked --release --workspace
       - name: Zips and checksums

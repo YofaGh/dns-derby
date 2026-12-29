@@ -120,9 +120,11 @@ fn perform(change: &Change) -> Result<(), ChangeError> {
     }
     if matches!(change, Change::Restore { .. }) {
         after.remove(&key);
-        // The DNS is already back. A leftover backup only offers the same restore again.
-        let _ = save(&folder, &after);
+    } else if let Some(entry) = after.get_mut(&key) {
+        entry.pending = false;
     }
+    // The DNS is already changed. If this fails, the way back to the original DNS is still there.
+    let _ = save(&folder, &after);
     Ok(())
 }
 

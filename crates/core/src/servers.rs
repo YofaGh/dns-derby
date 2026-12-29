@@ -164,7 +164,7 @@ impl ServerStore {
 
     pub fn add(&self, server: DnsServer) -> Result<(), StoreError> {
         let mut saved = self.load()?;
-        let entry = check(server)?;
+        let entry = to_entry(server)?;
         if is_builtin(&entry.name) || saved.servers.iter().any(|e| same(&e.name, &entry.name)) {
             return Err(StoreError::Duplicate);
         }
@@ -176,7 +176,7 @@ impl ServerStore {
     pub fn update(&self, name: &str, server: DnsServer) -> Result<(), StoreError> {
         let mut saved = self.load()?;
         let at = own_index(&saved, name)?;
-        let entry = check(server)?;
+        let entry = to_entry(server)?;
         let taken = |(i, e): (usize, &Entry)| i != at && same(&e.name, &entry.name);
         if is_builtin(&entry.name) || saved.servers.iter().enumerate().any(taken) {
             return Err(StoreError::Duplicate);
@@ -210,7 +210,10 @@ impl ServerStore {
 
     fn load(&self) -> Result<Saved, StoreError> {
         match fs::read(&self.path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| StoreError::Damaged(self.path.clone())),
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .ok()
+                .filter(|saved: &Saved| valid(&saved.servers))
+                .ok_or_else(|| StoreError::Damaged(self.path.clone())),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Saved::default()),
             Err(e) => Err(e.into()),
         }
@@ -242,22 +245,35 @@ fn own_index(saved: &Saved, name: &str) -> Result<usize, StoreError> {
     saved.servers.iter().position(|e| same(&e.name, name)).ok_or(StoreError::NotFound)
 }
 
-fn check(server: DnsServer) -> Result<Entry, StoreError> {
+/// Whether these entries could have been saved by the store. The file may have been edited by hand.
+fn valid(entries: &[Entry]) -> bool {
+    entries.iter().enumerate().all(|(i, e)| {
+        let taken = is_builtin(&e.name) || entries[..i].iter().any(|other| same(&other.name, &e.name));
+        !taken && check(&e.name, &e.v4, &e.v6).is_ok()
+    })
+}
+
+fn to_entry(server: DnsServer) -> Result<Entry, StoreError> {
+    check(&server.name, &server.v4, &server.v6)?;
+    Ok(Entry { name: server.name.trim().into(), v4: server.v4, v6: server.v6 })
+}
+
+fn check(name: &str, v4: &[Ipv4Addr], v6: &[Ipv6Addr]) -> Result<(), StoreError> {
     let bad = |why: &str| Err(StoreError::BadEntry(why.into()));
-    let name = server.name.trim();
+    let name = name.trim();
     if name.is_empty() || name.chars().any(char::is_control) {
         return bad("Give the DNS a name");
     }
     if same(name, CURRENT) {
         return bad("\"Current\" is reserved. Choose another name");
     }
-    if !(1..=2).contains(&server.v4.len()) {
+    if !(1..=2).contains(&v4.len()) {
         return bad("Enter one or two IPv4 addresses");
     }
-    if server.v6.len() > 2 {
+    if v6.len() > 2 {
         return bad("Enter at most two IPv6 addresses");
     }
-    Ok(Entry { name: name.into(), v4: server.v4, v6: server.v6 })
+    Ok(())
 }
 
 #[cfg(test)]
@@ -374,6 +390,26 @@ mod tests {
         assert!(matches!(store.all(), Err(StoreError::Damaged(_))));
         assert!(matches!(store.add(entry("Mine")), Err(StoreError::Damaged(_))));
         assert_eq!(std::fs::read(&path).unwrap(), b"{oops");
+    }
+
+    #[test]
+    fn entries_that_could_not_be_saved_count_as_damage() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("servers.json");
+        let mine = r#"{"name":"Mine","v4":["5.5.5.5"]}"#;
+        for bad in [
+            r#"{"name":"Mine","v4":[]}"#.to_owned(),
+            r#"{"name":"Mine","v4":["1.1.1.1","1.1.1.2","1.1.1.3"]}"#.into(),
+            r#"{"name":"google","v4":["5.5.5.5"]}"#.into(),
+            format!("{mine},{mine}"),
+        ] {
+            let text = format!(r#"{{"servers":[{bad}]}}"#);
+            std::fs::write(&path, &text).unwrap();
+            assert!(matches!(ServerStore::at(path.clone()).all(), Err(StoreError::Damaged(_))), "{bad}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        }
+        std::fs::write(&path, format!(r#"{{"servers":[{mine}]}}"#)).unwrap();
+        assert_eq!(ServerStore::at(path).all().unwrap().len(), 6);
     }
 
     #[test]

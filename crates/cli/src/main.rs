@@ -177,9 +177,6 @@ async fn test(target: Target, servers: Vec<DnsServer>) -> Result<Report, Box<dyn
 }
 
 fn print_report(report: &Report) {
-    if report.through_tunnel && report.interception.is_none() {
-        eprintln!("A VPN is on, so these results are for the connection through it.");
-    }
     if !report.rows.is_empty() {
         println!("{}\n", table(report));
     }
