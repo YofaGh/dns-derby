@@ -40,6 +40,9 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
     a & 0xe000 == 0x2000 && (a, b) != (0x2001, 0xdb8)
 }
 
+// Deprecated only for lacking post-quantum key exchange. No secret is sent here, and the alternative needs a
+// C toolchain to build.
+#[expect(deprecated)]
 static TLS: LazyLock<TlsConnector> = LazyLock::new(|| {
     let roots = RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
     let config = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
