@@ -1,30 +1,103 @@
-# DNS Derby
+<p align="center">
+  <img src="docs/banner.png" alt="DNS Derby: find the best DNS for your game server" width="100%">
+</p>
 
-Give it a game server, website, link or IP. It tests that address through every DNS server on your list and tells you which one is best to use, or that changing DNS won't help.
+<p align="center">
+  <a href="https://github.com/YofaGh/dns-derby/actions/workflows/ci.yml"><img src="https://github.com/YofaGh/dns-derby/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/YofaGh/dns-derby/releases/latest"><img src="https://img.shields.io/github/v/release/YofaGh/dns-derby?color=c2322c" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078d4" alt="Windows 10 and 11">
+  <img src="https://img.shields.io/badge/made%20with-Rust%20%2B%20Slint-dea584" alt="Rust and Slint">
+  <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20or%20Apache%202.0-blue" alt="MIT or Apache 2.0 license"></a>
+</p>
 
-![The DNS Derby window](docs/screenshot.png)
+Give it a game server, website, link or IP. DNS Derby tests **that address** through every DNS server on your list and tells you which one to use, or that changing your DNS won't help.
 
-For Windows 10 (version 2004 or later) and Windows 11, with three programs that share the same list and settings:
+It doesn't only time how fast each DNS answers. It also pings the servers each DNS sends you to, because that's the connection you play on.
 
-| Program | What it is |
+<p align="center">
+  <img src="docs/screenshot.png" alt="The DNS Derby window: an address to test, the result, and the list of DNS servers" width="760">
+</p>
+
+## Features
+
+- **Tests your address**, not a random one. Eight Fortnite regions are one click away.
+- **Honest results.** Differences too small to matter count as equal. If your current DNS is already as good as the rest, it tells you to keep it.
+- **Notices VPNs and proxies** that answer in place of the real servers, and warns you instead of naming a winner.
+- **Doubts odd answers.** A DNS that sends you somewhere else than the others can't win until that place proves it belongs to your address.
+- **Sets the DNS for you**, and can put back what you had before or go back to automatic.
+- **Your own list.** Cloudflare, Google, Quad9, OpenDNS and AdGuard are built in. Add your own, with IPv4 and IPv6, and switch any of them off for tests.
+- **Three programs, one list.** A window, a terminal version and a command line share the same servers.
+- **Light, dark or auto theme** and five accent colors.
+- **No accounts, ads or tracking.** See [Privacy](#privacy).
+
+## Install
+
+For Windows 10 (version 2004 or later) and Windows 11, 64-bit. All three ways contain the window, the terminal version and the command line. Pick one:
+
+- **Installer:** download and run `dns-derby-x64.msi` from the [latest release](https://github.com/YofaGh/dns-derby/releases/latest). It installs to Program Files and asks for admin rights once.
+- **One command, no admin rights:** in PowerShell, run
+
+  ```powershell
+  irm https://github.com/YofaGh/dns-derby/releases/latest/download/install.ps1 | iex
+  ```
+
+  It puts the programs in `%LOCALAPPDATA%\Programs\DNS Derby` and checks the download's checksum. Run it again to update.
+- **Portable:** unpack `dns-derby-portable-x64.zip` from the same page anywhere and start `dns-derby-gui.exe`.
+
+The installer and the one command also add a Start menu entry, and make `dns-derby` and `dns-derby-tui` work in every new terminal.
+
+**SmartScreen** may warn you, because the programs aren't signed. Choose **More info → Run anyway**, or [build it yourself](#build-from-source). The installer and the zip each have a `.sha256` file next to them, to compare with `Get-FileHash`.
+
+**Which one is safest?** The installer. Setting a DNS asks for admin rights for these programs, and Program Files is protected. With the one command and the portable version, they are in a folder that other programs you run can change.
+
+### Uninstall
+
+Uninstalling leaves your DNS as it is. If you want the one from your router back, choose **Automatic** in DNS Derby first. Your list and settings also stay, in `%APPDATA%\dns-derby`.
+
+Then remove DNS Derby in **Windows Settings → Apps**, or, if you used the one command:
+
+```powershell
+& ([scriptblock]::Create((irm https://github.com/YofaGh/dns-derby/releases/latest/download/install.ps1))) -Uninstall
+```
+
+## Quick start
+
+1. Turn off your VPN or proxy.
+2. Open DNS Derby and type an address, or pick a Fortnite region.
+3. Click **Test** and wait about 10 seconds. Your DNS doesn't change during a test.
+4. If there's a winner, click **Set** next to its name. Windows asks for admin rights.
+
+Changed your mind? **Restore previous** puts back what you had before DNS Derby changed it, and **Automatic** goes back to the DNS your router gives you.
+
+## How it decides
+
+It times five lookups with each DNS, then sends 20 pings to every server they answer with. If some servers ignore pings, it times connections instead.
+
+| What it finds | What it says |
 |---|---|
-| `dns-derby-gui.exe` | The window |
-| `dns-derby-tui.exe` | The same in a terminal |
-| `dns-derby.exe` | Single commands, for scripts |
+| Another DNS gives you a clearly better connection | That DNS wins, and what it improves |
+| Your DNS is already among the best | Keep your DNS |
+| The connection is as good, but another DNS answers lookups quicker | No real difference |
+| The servers can't all be measured the same way | Can't compare, and which DNS answers quickest |
+| A VPN or your network answers in place of the DNS servers | A warning and no winner |
+| You typed an IP address | DNS not needed, with its ping and loss |
 
-## What DNS can and can't do for games
+Packet loss counts before ping. Loss within 5 percentage points of the lowest counts as equal, and so does ping within 3 ms or 5%.
 
-DNS turns a name into an IP address. It has no part in the traffic of your match, so it can't make that connection faster by itself. It helps only when one DNS sends you to a **different, closer server** than another, or when your current DNS is broken or slow to answer.
+## What DNS can't do for games
 
-So DNS Derby asks each DNS for the address, then pings the servers each one gave you, and compares ping and packet loss. If they all lead to the same place, it says so and doesn't invent a winner.
+DNS turns a name into an IP address. It has no part in the traffic of your match, so it can't make that connection faster by itself. It helps only when one DNS sends you to a **different, closer server** than another, or when your current DNS is broken or slow to answer. If they all lead to the same place, DNS Derby says so.
 
-The Fortnite entries are Epic's ping servers for each region. They are close to a real match, but not the exact server you play on.
+**Limits worth knowing:**
 
-## Turn off your VPN first
+- The Fortnite entries are Epic's ping servers for each region. They are close to a real match, but not the exact server you play on.
+- A test shows one moment. If the result matters to you, test again at the time you usually play.
+- With a VPN on, results are faked or only true for the connection through it. DNS Derby warns you when it notices one.
+- It changes the DNS of the network you're connected with. Another one, like Ethernet instead of Wi-Fi, keeps its own.
 
-A VPN or proxy (v2rayN, Clash and so on) often answers in place of the DNS servers and the game. Every number then looks great and none of them are real. DNS Derby checks for this and warns you instead of naming a winner.
+## In the terminal
 
-## Commands
+`dns-derby-tui` does the same in a terminal, and shows its keys at the bottom. `dns-derby` runs single commands, for scripts:
 
 ```powershell
 dns-derby test ping-eu.ds.on.epicgames.com
@@ -39,53 +112,50 @@ dns-derby auto
 
 `dns-derby help test` explains one command. `dns-derby test <address> --json` prints every measurement.
 
-## Changing and undoing
+## Updates
 
-Testing never changes your settings. Setting a DNS does, for the connected network adapter, and Windows asks for admin rights each time.
+When the window opens, it looks for a newer release on GitHub. If there is one, it asks **Install now** or **Later**. It downloads nothing before you choose **Install now**, and checks the download against its `.sha256`. An update replaces all three programs. You can turn the check off in the settings.
 
-- **Restore previous** (`dns-derby restore`) puts back what you had before DNS Derby changed it.
-- **Automatic** (`dns-derby auto`) goes back to the DNS your router gives you.
-
-If neither works, open Windows Settings, Network & internet, your connection, then DNS server assignment, and choose Automatic.
-
-## Install
-
-Pick one. All three contain the window, the terminal version and the command line.
-
-- **Installer:** `dns-derby-x64.msi` from the [latest release](https://github.com/YofaGh/dns-derby/releases/latest). It installs for everyone on the computer and needs admin rights once.
-- **One command**, without admin rights. Run it again to update:
-
-  ```powershell
-  irm https://github.com/YofaGh/dns-derby/releases/latest/download/install.ps1 | iex
-  ```
-
-- **Portable:** unpack `dns-derby-portable-x64.zip` anywhere and start `dns-derby-gui.exe`.
-
-The installer and the one command add a Start menu entry, and make `dns-derby` and `dns-derby-tui` work in every new terminal.
-
-When a new version is out, the window offers to install it. That also updates the terminal version and the command line.
-
-The downloads aren't signed, so Windows SmartScreen may warn you. You can compare a file with its `.sha256` using `Get-FileHash`. The one command does that for you.
-
-With the one command and the portable version, the programs are in a folder that other programs you run can change, and setting a DNS asks for admin rights for them. If that worries you, use the installer: it puts them in Program Files, which is protected.
-
-### Uninstall
-
-If you want the DNS from your router back, choose **Automatic** in DNS Derby first: uninstalling leaves your DNS as it is. Your list and settings also stay, in `%APPDATA%\dns-derby`.
-
-Then remove DNS Derby in Windows Settings, Apps. If you used the one command:
-
-```powershell
-& ([scriptblock]::Create((irm https://github.com/YofaGh/dns-derby/releases/latest/download/install.ps1))) -Uninstall
-```
-
-### Build it yourself
-
-Install [Rust](https://rustup.rs) and run `cargo build --release`. The programs are then in `target\release`. To make the downloads too, install [WiX Toolset 3.14](https://github.com/wixtoolset/wix3/releases) and run `tools\package.ps1 target\release dist`.
+Copies you built yourself only open the download page. They never replace themselves.
 
 ## Privacy
 
-DNS Derby has no accounts, ads or tracking. A test sends the name you typed to the DNS servers that are switched on and to your current one, and pings the servers they answer with, or connects to them when that is needed to check them. It also asks 192.0.2.1, an address that nobody owns, to notice a VPN that fakes answers. When the window opens, it asks GitHub for the number of the newest version, and downloads it only if you choose **Install now**. You can turn that check off in the settings. Your own DNS entries and settings stay in `%APPDATA%\dns-derby`, and the backup for undoing in `%ProgramData%\dns-derby`.
+DNS Derby has no accounts, ads or tracking. This is what it sends:
+
+- **A test** sends the name you typed to the DNS servers that are switched on and to your current one. It then pings the servers they answer with, or connects to them when that is needed to check them.
+- **To notice a VPN** that fakes answers, a test also asks 192.0.2.1, an address that nobody owns.
+- **To find updates**, the window asks GitHub for the number of the newest version.
+
+Your own DNS entries and settings stay in `%APPDATA%\dns-derby`, and the backup for undoing in `%ProgramData%\dns-derby`.
+
+## If your internet stops working
+
+Choose **Automatic** in DNS Derby, or run `dns-derby auto`. If neither works, open **Windows Settings → Network & internet**, your connection, then **DNS server assignment**, and choose **Automatic (DHCP)**.
+
+## Build from source
+
+Needs [Rust](https://rustup.rs) (stable):
+
+```powershell
+git clone https://github.com/YofaGh/dns-derby
+cd dns-derby
+cargo test
+cargo build --release
+```
+
+The programs are then in `target\release`. To make the installer and the zip too, install [WiX Toolset 3.14](https://github.com/wixtoolset/wix3/releases) and run `tools\package.ps1 target\release dist`.
+
+## Releasing
+
+1. Set the new `version` in `Cargo.toml`, run `cargo build` so that `Cargo.lock` follows, and commit both.
+2. Push a tag `v` plus that version:
+
+   ```powershell
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+
+GitHub Actions checks that the tag matches `Cargo.toml`, runs the tests, and tries the installers on a clean Windows. Then it publishes the release. A tag with a dash, like `v0.2.0-rc.1`, becomes a pre-release that nobody is offered as an update.
 
 ## License
 
