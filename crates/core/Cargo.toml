@@ -1,12 +1,12 @@
 [package]
-name = "dnspick-core"
+name = "dns-derby-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-dnspick-platform.workspace = true
+dns-derby-platform.workspace = true
 directories = "6"
 hickory-proto = "0.26"
 serde.workspace = true

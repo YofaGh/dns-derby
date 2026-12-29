@@ -8,14 +8,14 @@ use std::error::Error;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use dnspick_core::model::{DnsChange, Item, Model, Network, apply_change};
-use dnspick_core::rank::Verdict;
-use dnspick_core::run::{Event, Report, run_test};
-use dnspick_core::servers::{DnsServer, ServerStore, StoreError, presets};
-use dnspick_core::settings::{Accent, Settings, Theme as ThemeChoice, palette};
-use dnspick_core::target::parse_target;
-use dnspick_core::verdict::{explain, headline, percent};
-use dnspick_platform::{self as platform, ChangeError};
+use dns_derby_core::model::{DnsChange, Item, Model, Network, apply_change};
+use dns_derby_core::rank::Verdict;
+use dns_derby_core::run::{Event, Report, run_test};
+use dns_derby_core::servers::{DnsServer, ServerStore, StoreError, presets};
+use dns_derby_core::settings::{Accent, Settings, Theme as ThemeChoice, palette};
+use dns_derby_core::target::parse_target;
+use dns_derby_core::verdict::{explain, headline, percent};
+use dns_derby_platform::{self as platform, ChangeError};
 use slint::winit_030::{WinitWindowAccessor, winit::window::ResizeDirection};
 use slint::{Color, ComponentHandle, Model as _, ModelRc, SharedString, VecModel};
 use tokio::runtime::Runtime;
@@ -527,9 +527,9 @@ fn blend_soon(ui: &AppWindow, tries: u32) {
 
 #[cfg(test)]
 mod tests {
-    use dnspick_core::rank::{Answer, Link, Row, rank};
-    use dnspick_core::run::{Event, Report};
-    use dnspick_core::servers::builtin;
+    use dns_derby_core::rank::{Answer, Link, Row, rank};
+    use dns_derby_core::run::{Event, Report};
+    use dns_derby_core::servers::builtin;
 
     use super::*;
 

@@ -1,17 +1,17 @@
 [package]
-name = "dnspick-cli"
+name = "dns-derby-cli"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "dnspick"
+name = "dns-derby"
 path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
-dnspick-core.workspace = true
-dnspick-platform.workspace = true
+dns-derby-core.workspace = true
+dns-derby-platform.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

@@ -5,7 +5,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use dnspick_platform as platform;
+use dns_derby_platform as platform;
 use hickory_proto::rr::RecordType;
 use serde::Serialize;
 use tokio::sync::Semaphore;

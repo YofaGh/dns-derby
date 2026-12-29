@@ -1,13 +1,13 @@
 [package]
-name = "dnspick-gui"
+name = "dns-derby-gui"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-dnspick-core.workspace = true
-dnspick-platform.workspace = true
+dns-derby-core.workspace = true
+dns-derby-platform.workspace = true
 raw-window-handle = "0.6"
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "raw-window-handle-06", "unstable-winit-030"] }
 tokio.workspace = true

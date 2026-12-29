@@ -1,5 +1,5 @@
 # Writes the licenses of every library that is built into one of the programs.
-# Usage: tools/notices.ps1 dnspick-cli,dnspick-tui out.txt
+# Usage: tools/notices.ps1 dns-derby-cli,dns-derby-tui out.txt
 param([string[]]$Packages, [string]$Out)
 $ErrorActionPreference = 'Stop'
 $select = $Packages | ForEach-Object { '-p'; $_ }

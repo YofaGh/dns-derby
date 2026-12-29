@@ -1,10 +1,10 @@
 //! What each key and each result does. No drawing and no side effects, so it can be tested.
 
-use dnspick_core::model::{DnsChange, Model, Network};
-use dnspick_core::run::Event;
-use dnspick_core::servers::{DnsServer, presets};
-use dnspick_core::target::{Target, parse_target};
-use dnspick_platform::{Change, ChangeError};
+use dns_derby_core::model::{DnsChange, Model, Network};
+use dns_derby_core::run::Event;
+use dns_derby_core::servers::{DnsServer, presets};
+use dns_derby_core::target::{Target, parse_target};
+use dns_derby_platform::{Change, ChangeError};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 pub enum Msg {

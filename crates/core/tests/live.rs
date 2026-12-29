@@ -1,11 +1,11 @@
-//! Need the internet. Run with `cargo test -p dnspick-core -- --ignored`.
+//! Need the internet. Run with `cargo test -p dns-derby-core -- --ignored`.
 
 use std::time::{Duration, Instant};
 
-use dnspick_core::rank::{NoVerdict, Verdict};
-use dnspick_core::run::{Event, Report, run_test};
-use dnspick_core::servers::{DnsServer, builtin};
-use dnspick_core::target::parse_target;
+use dns_derby_core::rank::{NoVerdict, Verdict};
+use dns_derby_core::run::{Event, Report, run_test};
+use dns_derby_core::servers::{DnsServer, builtin};
+use dns_derby_core::target::parse_target;
 use tokio::sync::mpsc::unbounded_channel;
 
 async fn run(address: &str, servers: Vec<DnsServer>) -> (Report, Duration) {

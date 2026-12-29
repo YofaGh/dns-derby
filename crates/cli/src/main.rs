@@ -7,12 +7,12 @@ use std::net::IpAddr;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use dnspick_core::model::{Model, Network};
-use dnspick_core::run::{Event, Report, run_test};
-use dnspick_core::servers::{DnsServer, ServerStore, StoreError};
-use dnspick_core::target::{Target, parse_target};
-use dnspick_core::verdict::verdict_text;
-use dnspick_platform::{self as platform, Adapter, Change, ChangeError};
+use dns_derby_core::model::{Model, Network};
+use dns_derby_core::run::{Event, Report, run_test};
+use dns_derby_core::servers::{DnsServer, ServerStore, StoreError};
+use dns_derby_core::target::{Target, parse_target};
+use dns_derby_core::verdict::verdict_text;
+use dns_derby_platform::{self as platform, Adapter, Change, ChangeError};
 use tokio::sync::mpsc::unbounded_channel;
 
 use output::{exit_code, table};
@@ -21,7 +21,7 @@ use output::{exit_code, table};
 ///
 /// Exit codes: 0 success, 1 error, 2 wrong usage, 3 no verdict possible, 4 admin prompt declined.
 #[derive(Parser)]
-#[command(name = "dnspick", version)]
+#[command(name = "dns-derby", version)]
 struct Args {
     #[command(subcommand)]
     command: Command,
@@ -71,7 +71,7 @@ enum Command {
         #[arg(long)]
         adapter: Option<String>,
     },
-    /// Go back to the DNS from before dnspick changed it. Asks for admin rights
+    /// Go back to the DNS from before DNS Derby changed it. Asks for admin rights
     Restore {
         /// Change this network adapter instead of the connected one
         #[arg(long)]
@@ -108,7 +108,7 @@ async fn run(command: Command) -> Result<u8, Box<dyn Error>> {
             let target = parse_target(&address)?;
             let servers = store.all()?;
             if !servers.iter().any(|s| s.enabled) {
-                return Err("Turn on at least one DNS first, with: dnspick enable <name>".into());
+                return Err("Turn on at least one DNS first, with: dns-derby enable <name>".into());
             }
             let report = test(target, servers).await?;
             if json {
@@ -231,7 +231,7 @@ mod tests {
 
     #[test]
     fn sorts_addresses_by_family() {
-        let args = Args::try_parse_from(["dnspick", "add", "Mine", "1.2.3.4", "::1", "5.6.7.8"]).unwrap();
+        let args = Args::try_parse_from(["dns-derby", "add", "Mine", "1.2.3.4", "::1", "5.6.7.8"]).unwrap();
         let Command::Add { name, ips } = args.command else { panic!() };
         let server = DnsServer::own(name, ips);
         assert_eq!((server.v4.len(), server.v6.len(), server.enabled), (2, 1, true));
@@ -239,7 +239,7 @@ mod tests {
 
     #[test]
     fn bad_usage_is_exit_code_2() {
-        for bad in [&["dnspick"][..], &["dnspick", "nope"], &["dnspick", "add", "Mine", "not-an-ip"]] {
+        for bad in [&["dns-derby"][..], &["dns-derby", "nope"], &["dns-derby", "add", "Mine", "not-an-ip"]] {
             assert_eq!(Args::try_parse_from(bad).err().map(|e| e.exit_code()), Some(2), "{bad:?}");
         }
     }

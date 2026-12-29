@@ -5,11 +5,11 @@ mod ui;
 
 use std::error::Error;
 
-use dnspick_core::model::{Model, Network, apply_change};
-use dnspick_core::run::run_test;
-use dnspick_core::servers::{ServerStore, StoreError};
-use dnspick_core::settings::{Settings, Theme, palette};
-use dnspick_platform as platform;
+use dns_derby_core::model::{Model, Network, apply_change};
+use dns_derby_core::run::run_test;
+use dns_derby_core::servers::{ServerStore, StoreError};
+use dns_derby_core::settings::{Settings, Theme, palette};
+use dns_derby_platform as platform;
 use ratatui::crossterm::event::{self, Event as Input};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::task::{AbortHandle, spawn_blocking};
@@ -100,8 +100,8 @@ fn stop(test: &mut Option<AbortHandle>) {
 
 async fn start_test(
     run: u64,
-    target: dnspick_core::target::Target,
-    servers: Vec<dnspick_core::servers::DnsServer>,
+    target: dns_derby_core::target::Target,
+    servers: Vec<dns_derby_core::servers::DnsServer>,
     tx: UnboundedSender<Option<Msg>>,
 ) {
     // The network may have changed since the last test.
@@ -119,7 +119,7 @@ async fn start_test(
 fn save(
     store: &ServerStore,
     change: StoreChange,
-) -> Result<Vec<dnspick_core::servers::DnsServer>, StoreError> {
+) -> Result<Vec<dns_derby_core::servers::DnsServer>, StoreError> {
     match change {
         StoreChange::Enabled(name, on) => store.set_enabled(&name, on)?,
         StoreChange::Add(server) => store.add(server)?,

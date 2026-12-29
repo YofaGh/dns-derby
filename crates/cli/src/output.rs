@@ -1,6 +1,6 @@
-use dnspick_core::rank::{Metric, Row, Verdict};
-use dnspick_core::run::Report;
-use dnspick_core::verdict::{millis, percent};
+use dns_derby_core::rank::{Metric, Row, Verdict};
+use dns_derby_core::run::Report;
+use dns_derby_core::verdict::{millis, percent};
 
 /// 3 when no verdict was possible, so scripts can tell it from success and from errors.
 pub fn exit_code(report: &Report) -> u8 {
@@ -50,10 +50,10 @@ fn note(row: &Row, best: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    use dnspick_core::rank::{Link, NoVerdict, Ranking, rank};
+    use dns_derby_core::rank::{Link, NoVerdict, Ranking, rank};
 
     use super::*;
-    use dnspick_core::rank::Answer;
+    use dns_derby_core::rank::Answer;
 
     fn row(name: &str, answer: Answer, ping: Option<f64>) -> Row {
         Row {

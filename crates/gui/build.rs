@@ -4,8 +4,8 @@ fn main() {
     #[cfg(windows)]
     winresource::WindowsResource::new()
         .set_icon("ui/icon.ico")
-        .set("FileDescription", "dnspick")
-        .set("ProductName", "dnspick")
+        .set("FileDescription", "DNS Derby")
+        .set("ProductName", "DNS Derby")
         .compile()
         .unwrap();
 }

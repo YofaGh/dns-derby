@@ -12,4 +12,4 @@ pub use types::*;
 pub use windows::*;
 
 /// Working name, used for folder names. Final before the first public release.
-pub const APP_NAME: &str = "dnspick";
+pub const APP_NAME: &str = "dns-derby";

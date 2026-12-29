@@ -1,7 +1,7 @@
-use dnspick_core::rank::{Answer, Link, Row, rank};
-use dnspick_core::run::Report;
-use dnspick_core::servers::builtin;
-use dnspick_platform::Adapter;
+use dns_derby_core::rank::{Answer, Link, Row, rank};
+use dns_derby_core::run::Report;
+use dns_derby_core::servers::builtin;
+use dns_derby_platform::Adapter;
 use ratatui::crossterm::event::KeyModifiers;
 
 use super::*;

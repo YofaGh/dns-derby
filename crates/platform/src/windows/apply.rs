@@ -252,7 +252,7 @@ mod tests {
 
     #[test]
     fn only_administrators_and_system_count_as_owners() {
-        let mine = std::env::temp_dir().join(format!("dnspick-owner-{}", std::process::id()));
+        let mine = std::env::temp_dir().join(format!("dns-derby-owner-{}", std::process::id()));
         std::fs::create_dir(&mine).unwrap();
         let trusted = owned_by_admins(&mine);
         std::fs::remove_dir(&mine).unwrap();

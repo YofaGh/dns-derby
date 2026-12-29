@@ -3,7 +3,7 @@
 use std::io;
 use std::net::IpAddr;
 
-use dnspick_platform::{self as platform, Adapter, Change, ChangeError};
+use dns_derby_platform::{self as platform, Adapter, Change, ChangeError};
 
 use crate::rank::{Row, Verdict, rank};
 use crate::run::{Event, Report, in_use};

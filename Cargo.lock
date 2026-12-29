@@ -1270,22 +1270,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "dnspick-cli"
+name = "dns-derby-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
- "dnspick-core",
- "dnspick-platform",
+ "dns-derby-core",
+ "dns-derby-platform",
  "serde_json",
  "tokio",
 ]
 
 [[package]]
-name = "dnspick-core"
+name = "dns-derby-core"
 version = "0.1.0"
 dependencies = [
  "directories",
- "dnspick-platform",
+ "dns-derby-platform",
  "hickory-proto",
  "serde",
  "serde_json",
@@ -1297,11 +1297,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "dnspick-gui"
+name = "dns-derby-gui"
 version = "0.1.0"
 dependencies = [
- "dnspick-core",
- "dnspick-platform",
+ "dns-derby-core",
+ "dns-derby-platform",
  "raw-window-handle",
  "slint",
  "slint-build",
@@ -1311,7 +1311,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "dnspick-platform"
+name = "dns-derby-platform"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -1320,11 +1320,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "dnspick-tui"
+name = "dns-derby-tui"
 version = "0.1.0"
 dependencies = [
- "dnspick-core",
- "dnspick-platform",
+ "dns-derby-core",
+ "dns-derby-platform",
  "ratatui",
  "tokio",
 ]

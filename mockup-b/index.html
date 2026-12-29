@@ -201,7 +201,7 @@ const short={'Keep your current DNS':'Keep your DNS','No real difference for thi
 function bar(){
   const cs=getComputedStyle(document.body).colorScheme,dark=cs==='dark'||(cs!=='light'&&matchMedia('(prefers-color-scheme:dark)').matches);
   const cap=(d,l,i,c='')=>`<button data-do="${d}" class="${c}" aria-label="${l}" title="${l}">${I(ico[i])}</button>`;
-  return `<div class="bar">${logo}<span class="t">dnspick</span>${cap('flip',dark?'Switch to light theme':'Switch to dark theme',dark?'sun':'moon')}${cap('page:'+(S.page==='set'?'main':'set'),S.page==='set'?'Close settings':'Settings','gear',S.page==='set'?'on':'')}${cap('win:min','Minimize','min','cap')}${cap('win:'+(S.win==='max'?'open':'max'),S.win==='max'?'Restore':'Maximize',S.win==='max'?'res':'max','cap')}${cap('win:shut','Close','x','cap x')}</div>`;
+  return `<div class="bar">${logo}<span class="t">DNS Derby</span>${cap('flip',dark?'Switch to light theme':'Switch to dark theme',dark?'sun':'moon')}${cap('page:'+(S.page==='set'?'main':'set'),S.page==='set'?'Close settings':'Settings','gear',S.page==='set'?'on':'')}${cap('win:min','Minimize','min','cap')}${cap('win:'+(S.win==='max'?'open':'max'),S.win==='max'?'Restore':'Maximize',S.win==='max'?'res':'max','cap')}${cap('win:shut','Close','x','cap x')}</div>`;
 }
 function gui(){return `<div class="win ${S.win==='max'?'max':''}">${S.page==='set'?bar()+settings():main()}${S.dlg?dialog():''}</div>`}
 function main(){
@@ -228,14 +228,14 @@ function settings(){
   return `<div class="body set"><header><button class="ic" data-do="page:main" aria-label="Back">${I(ico.back)}</button>Settings</header>
   <section><h2>Theme</h2><div class="line">${['auto','light','dark'].map(t=>`<button class="btn ${S.theme===t?'sel':''}" aria-pressed="${S.theme===t}" data-do="theme:${t}">${t[0].toUpperCase()+t.slice(1)}</button>`).join('')}</div></section>
   <section><h2>Accent color</h2><div class="line">${['sunset','rose','violet','ocean','forest'].map(t=>`<button class="btn dot ${S.accent===t?'sel':''}" aria-pressed="${S.accent===t}" data-do="accent:${t}"><i data-c="${t}"></i>${t[0].toUpperCase()+t.slice(1)}</button>`).join('')}</div></section>
-  <section><h2>About</h2><p>dnspick is free and open source. It sends nothing about you anywhere: lookups go only to the DNS servers being tested.</p><div class="line"><button class="btn">GitHub</button><button class="btn">Licenses</button></div></section></div>`;
+  <section><h2>About</h2><p>DNS Derby is free and open source. It sends nothing about you anywhere: lookups go only to the DNS servers being tested.</p><div class="line"><button class="btn">GitHub</button><button class="btn">Licenses</button></div></section></div>`;
 }
 
 function tui(){
   const W=94,p=(t,n)=>{t=String(t);return t.length>n?t.slice(0,n-1)+'…':t.padEnd(n)},q=(t,n)=>String(t).padStart(n),c=(k,t)=>`<span class="${k}">${t}</span>`,L=[];
   const key=(k,l,d)=>`<button data-do="${d}" tabindex="-1"><b>${k}</b> ${l}</button>`,R=look();
   const right=`Wi-Fi  ${curText()}`;
-  L.push(`<b>${p('dnspick',W-right.length)}</b>${c('m',esc(right))}`,'');
+  L.push(`<b>${p('DNS Derby',W-right.length)}</b>${c('m',esc(right))}`,'');
   const pre=presets.find(x=>x[1]===S.target),on=servers().filter(s=>isOn(s.name)).length;
   L.push(`Address  ${S.edit?esc(S.target)+c('cur',' '):`<b>${esc(S.target)||c('m','press / to type one')}</b>`}  ${pre&&!S.edit?c('m',pre[0]):''}`,'');
   L.push(`${c({ok:'g',warn:'w',bad:'b',idle:'m',acc:'a'}[R.v.k],'●')} <b>${esc(R.v.t)}</b>`,`  ${c('m',esc(R.v.s))}`,'');
@@ -251,7 +251,7 @@ function tui(){
   else if(S.edit)L.push([key('Enter','test','k:Enter'),key('Esc','cancel','k:Escape')].join('  '));
   else if(S.phase==='run')L.push(key('Esc','cancel','k:Escape'));
   else L.push([key('Enter','test','k:Enter'),key('/','address','k:/'),key('g','games','k:g'),key('s','set selected','k:s'),key('r','restore','k:r'),key('a','automatic','k:a'),key('q','quit','k:q')].join('  '),[key('↑↓','select','k:ArrowDown'),key('Space','on/off','k: '),key('n','add DNS','k:n'),key('e','edit','k:e'),key('x','remove','k:x')].join('  '));
-  return `<div class="win term"><div class="tab"><span>dnspick-tui</span></div><div class="scr" id="scr" tabindex="0" role="application" aria-label="Terminal version. Uses single-key commands listed on the last line"><pre>${L.join('\n')}</pre></div></div>`;
+  return `<div class="win term"><div class="tab"><span>DNS Derby-tui</span></div><div class="scr" id="scr" tabindex="0" role="application" aria-label="Terminal version. Uses single-key commands listed on the last line"><pre>${L.join('\n')}</pre></div></div>`;
 }
 function draw(){
   const f=document.activeElement?.id,pos=f&&'selectionStart'in document.activeElement?document.activeElement.selectionStart:null,top=$('.tbl')?.scrollTop;

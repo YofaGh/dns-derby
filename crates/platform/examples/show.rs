@@ -1,7 +1,7 @@
 //! Prints what the platform code reads, to compare with `ipconfig /all`.
 
 fn main() -> std::io::Result<()> {
-    use dnspick_platform::*;
+    use dns_derby_platform::*;
     for adapter in adapters()? {
         println!("{adapter:?}");
     }

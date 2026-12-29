@@ -1,11 +1,11 @@
 //! Draws the screen.
 
-use dnspick_core::model::Item;
-use dnspick_core::rank::{Metric, NoVerdict, Verdict};
-use dnspick_core::run::Report;
-use dnspick_core::servers::{CURRENT, presets};
-use dnspick_core::settings::Palette;
-use dnspick_core::verdict::{explain, millis, percent};
+use dns_derby_core::model::Item;
+use dns_derby_core::rank::{Metric, NoVerdict, Verdict};
+use dns_derby_core::run::Report;
+use dns_derby_core::servers::{CURRENT, presets};
+use dns_derby_core::settings::Palette;
+use dns_derby_core::verdict::{explain, millis, percent};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style, Stylize};
@@ -38,7 +38,7 @@ pub fn draw(frame: &mut Frame, app: &App, colors: &Palette) {
     .areas(inner);
 
     let adapter = app.model.network.as_ref().map_or("", |n| &n.adapter.name);
-    frame.render_widget(Line::from("dnspick").bold(), top);
+    frame.render_widget(Line::from("DNS Derby").bold(), top);
     let in_use = format!("{adapter}  {}", app.model.in_use_text());
     frame.render_widget(
         Line::styled(in_use, muted).right_aligned(),
@@ -262,7 +262,7 @@ fn mix(top: u32, under: u32, percent: u32) -> Color {
 
 #[cfg(test)]
 mod tests {
-    use dnspick_core::settings::{Accent, palette};
+    use dns_derby_core::settings::{Accent, palette};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 

@@ -4,7 +4,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 use std::{fmt, fs, io};
 
-use dnspick_platform::APP_NAME;
+use dns_derby_platform::APP_NAME;
 use serde::{Deserialize, Serialize};
 
 /// Name of the row for a current DNS that isn't in the list, so no entry may use it.

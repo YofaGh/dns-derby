@@ -7,7 +7,7 @@ Reference for all of it: `C:\Other\P\Rust\Projects\vpn-killswitch` (VKS). Each s
 ## 1. Name
 Needed first: it ends up in the program files, settings folders, installer, registry, update address and repository.
 - Owner picks the name and the icon idea that goes with it.
-- Replace `dnspick` in the crates, programs, `APP_NAME`, window, README, tools and docs. Nobody has installed the app yet, so old settings are not moved over.
+- (Done: DNS Derby, `dns-derby`.) Replace `dnspick` in the crates, programs, `APP_NAME`, window, README, tools and docs. Nobody has installed the app yet, so old settings are not moved over.
 - Done when: a search for the old name finds only the old plan and spec, and all checks pass.
 
 ## 2. One window at a time
