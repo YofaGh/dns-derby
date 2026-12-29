@@ -1,6 +1,7 @@
 //! The window: shows the model and passes what the user does on to it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod instance;
 mod titlebar;
 
 use std::cell::{Cell, RefCell};
@@ -51,6 +52,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     if let Some(code) = platform::run_elevated_if_requested(&args) {
         std::process::exit(code);
     }
+    // After the line above: the copy that changes the DNS runs next to the window.
+    let Some(instance) = instance::Instance::claim(platform::APP_NAME) else { return Ok(()) };
     let ui = AppWindow::new()?;
     let store = ServerStore::open_default()?;
     let (tx, mut messages) = unbounded_channel();
@@ -97,6 +100,13 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     ui.show()?;
     blend_soon(&ui, 40);
+    let weak = ui.as_weak();
+    instance.on_show(move || {
+        let _ = weak.upgrade_in_event_loop(|ui| {
+            ui.window().set_minimized(false);
+            ui.window().with_winit_window(|w| w.focus_window());
+        });
+    });
     slint::run_event_loop()?;
     // The Windows prompt may still be open, and waiting for it must not keep the program alive.
     std::process::exit(0);

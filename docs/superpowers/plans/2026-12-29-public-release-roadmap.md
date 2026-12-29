@@ -10,17 +10,15 @@ Needed first: it ends up in the program files, settings folders, installer, regi
 - (Done: DNS Derby, `dns-derby`.) Replace `dnspick` in the crates, programs, `APP_NAME`, window, README, tools and docs. Nobody has installed the app yet, so old settings are not moved over.
 - Done when: a search for the old name finds only the old plan and spec, and all checks pass.
 
-## 2. One window at a time
+## 2. One window at a time (done)
 - Port VKS `instance.rs` (Windows part) to `crates/gui`: a second start brings the open window to the front and exits.
 - The admin copy that changes the DNS must run before this check, or Set would stop working. The CLI and TUI stay unlimited.
 - Done when: starting it twice leaves one window, in front, also when it was minimized, and Set still works.
 
-## 3. Icon and tray
-- Final icon for the name, also readable at 16 px. A tray version drawn sharp at every display scale, as in VKS.
-- Tray menu: DNS in use, Set (list of DNS), Restore previous, Automatic, Show, Quit. Click opens the window.
-- Closing the window keeps the app in the tray. Settings gets a switch to quit instead. Without a tray icon, closing always quits.
-- Not planned: start with Windows. The app has nothing to do until it is asked.
-- Done when: every menu item works with the window hidden, and Quit leaves nothing running.
+## 3. Icon
+- Final icon for the name, also readable at 16 px.
+- No tray, decided with the owner: the app is opened, used and closed, and nothing has to keep running. Closing the window quits.
+- Done when: the exe, taskbar and title bar show the new icon and it is clear at every size.
 
 ## 4. Installers
 Same three ways as VKS:
@@ -39,7 +37,7 @@ Same three ways as VKS:
 - Done when: a test tag produces a release whose files install and run.
 
 ## 6. Auto-update
-- Port VKS `update.rs`: check GitHub 5 seconds after start and every 24 hours, download, check the SHA-256, then ask Install now or Later. MSI installs update through the MSI, others swap the exe. Own builds only show a notice.
+- Port VKS `update.rs`: check GitHub 5 seconds after start, download, check the SHA-256, then ask Install now or Later. MSI installs update through the MSI, others swap the exe. Own builds only show a notice.
 - Settings: "Check for updates automatically" and a button. The TUI and CLI are updated with the MSI and don't check by themselves.
 - No update while a test or a DNS change is running.
 - The privacy text in the app and README must mention the check.
