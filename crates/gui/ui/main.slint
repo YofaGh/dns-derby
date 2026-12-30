@@ -1,9 +1,9 @@
 import { Palette } from "std-widgets.slint";
-import { Theme, Ui, Icon, Pressable, TextButton, SmallButton, IconButton, CaptionButton, Switch, Input, Grip } from "parts.slint";
+import { Theme, Ui, Icon, Pressable, TextButton, SmallButton, IconButton, CaptionButton, Switch, Input, Menu, MenuItem, Grip } from "parts.slint";
 import "fonts/Figtree.ttf";
 import "fonts/Unbounded.ttf";
 
-export { Theme }
+export { Theme, MenuItem }
 
 export struct UiRow {
     name: string,
@@ -163,8 +163,9 @@ export component AppWindow inherits Window {
     background: Theme.bg;
 
     in-out property <string> address;
-    in property <string> game;
-    in property <[string]> games;
+    // Name of the shortcut in the address box, if it is one.
+    in property <string> shortcut;
+    in property <[MenuItem]> shortcuts;
     in property <string> heading;
     in property <string> detail;
     in property <string> winner;
@@ -177,6 +178,7 @@ export component AppWindow inherits Window {
     in property <bool> note-bad;
     in property <bool> busy;
     in property <string> adapter;
+    in property <[MenuItem]> adapters;
     in property <string> in-use;
     in property <bool> can-restore;
     in property <bool> can-automate;
@@ -192,10 +194,13 @@ export component AppWindow inherits Window {
     out property <bool> system-dark: Palette.color-scheme == ColorScheme.dark;
 
     in-out property <bool> menu-open;
+    in-out property <bool> adapters-open;
     in-out property <bool> settings-open;
     // Name of the entry being edited, empty for a new one.
     in-out property <string> editing;
     in-out property <bool> dialog-open;
+    // The dialog is for an address, which is in the first field, and not for a DNS.
+    in-out property <bool> dialog-is-address;
     in-out property <string> dialog-name;
     in-out property <string> dialog-a;
     in-out property <string> dialog-b;
@@ -212,7 +217,10 @@ export component AppWindow inherits Window {
     callback pick-accent(int);
     callback system-theme-changed;
     callback address-edited;
-    callback pick-game(int);
+    callback pick-address(string);
+    callback edit-address(string);
+    callback look-for-adapters;
+    callback pick-adapter(string);
     callback test;
     callback cancel;
     callback use(string);
@@ -229,14 +237,14 @@ export component AppWindow inherits Window {
 
     changed system-dark => { system-theme-changed(); }
     changed address => { address-edited(); }
-    changed menu-open => { Ui.modal = menu-open || dialog-open; }
-    changed dialog-open => { Ui.modal = menu-open || dialog-open; }
+    changed menu-open => { Ui.modal = menu-open || adapters-open || dialog-open; }
+    changed adapters-open => { Ui.modal = menu-open || adapters-open || dialog-open; }
+    changed dialog-open => { Ui.modal = menu-open || adapters-open || dialog-open; }
 
     property <int> hovered-row: -1;
 
     VerticalLayout {
         Rectangle {
-            background: settings-open ? Theme.bg : @linear-gradient(180deg, Theme.sky-top 0%, Theme.sky-middle 64%, Theme.sky-bottom 100%);
             VerticalLayout {
                 Rectangle {
                     height: 40px;
@@ -319,37 +327,39 @@ export component AppWindow inherits Window {
                             HorizontalLayout {
                                 box := Input {
                                     border-radius: 12px;
-                                    background: Theme.field;
+                                    outlined: true;
                                     pad: 16px;
+                                    pad-right: shortcuts-button.width + 12px;
                                     weight: 500;
                                     label: "Address to test";
-                                    placeholder: "Game server, website or URL";
+                                    placeholder: "Game server, website, link or IP";
                                     text <=> address;
                                     accepted => { test(); }
                                 }
                             }
-                            games-button := Pressable {
+                            shortcuts-button := Pressable {
                                 accessible-role: button;
                                 x: parent.width - self.width - 4px;
                                 height: 36px;
-                                width: games-row.preferred-width;
+                                width: min(shortcuts-row.preferred-width, 200px);
                                 border-radius: 8px;
-                                label: "Game shortcuts";
-                                background: self.hovered ? Theme.hover : Theme.sky-middle.with-alpha(0);
+                                label: "Saved addresses and games";
+                                background: self.hovered ? Theme.hover : transparent;
                                 clicked => { menu-open = true; }
-                                games-row := HorizontalLayout {
+                                shortcuts-row := HorizontalLayout {
                                     padding-left: 12px;
                                     padding-right: 12px;
                                     spacing: 8px;
                                     Text {
-                                        text: game;
+                                        text: shortcut != "" ? shortcut : "Shortcuts";
                                         font-size: 14px;
+                                        overflow: elide;
                                         color: Theme.ink;
                                         vertical-alignment: center;
                                     }
                                     Icon {
                                         source: @image-url("icons/down.svg");
-                                        y: (games-button.height - self.height) / 2;
+                                        y: (shortcuts-button.height - self.height) / 2;
                                     }
                                 }
                             }
@@ -388,7 +398,7 @@ export component AppWindow inherits Window {
                                 text: detail;
                                 font-size: 14px;
                                 font-weight: 500;
-                                color: Theme.sub;
+                                color: Theme.ink2;
                                 wrap: word-wrap;
                             }
                         }
@@ -411,7 +421,7 @@ export component AppWindow inherits Window {
                 y: parent.height - 3px;
                 height: 3px;
                 width: parent.width * progress;
-                background: Theme.ink;
+                background: Theme.accent;
             }
         }
 
@@ -541,8 +551,29 @@ export component AppWindow inherits Window {
                     }
                     if hovered-row < 0 || busy || note != "": HorizontalLayout {
                         spacing: 4px;
-                        Text {
-                            text: adapter;
+                        if adapter != "": adapter-button := Pressable {
+                            accessible-role: button;
+                            width: adapter-row.preferred-width;
+                            border-radius: 6px;
+                            label: "Network adapter: " + adapter;
+                            enabled: !testing && !busy;
+                            clicked => { look-for-adapters(); adapters-open = true; }
+                            adapter-row := HorizontalLayout {
+                                spacing: 4px;
+                                Text {
+                                    text: adapter;
+                                    font-size: 14px;
+                                    color: adapter-button.hovered ? Theme.ink : Theme.ink2;
+                                }
+                                Icon {
+                                    source: @image-url("icons/down.svg");
+                                    colorize: adapter-button.hovered ? Theme.ink : Theme.ink2;
+                                    y: (adapter-button.height - self.height) / 2;
+                                }
+                            }
+                        }
+                        if adapter != "": Text {
+                            text: "uses";
                             font-size: 14px;
                             color: Theme.ink2;
                         }
@@ -636,11 +667,11 @@ export component AppWindow inherits Window {
                         spacing: 8px;
                         alignment: start;
                         for choice[i] in [
-                            { name: "Sunset", from: #76243f, to: #ff8f70 },
-                            { name: "Rose", from: #682a62, to: #fd89a7 },
-                            { name: "Violet", from: #3b3c83, to: #d097f5 },
-                            { name: "Ocean", from: #024e63, to: #7eb5ff },
-                            { name: "Forest", from: #345002, to: #49ce95 },
+                            { name: "Sunset", color: #ff8f70 },
+                            { name: "Rose", color: #fd89a7 },
+                            { name: "Violet", color: #d097f5 },
+                            { name: "Ocean", color: #7eb5ff },
+                            { name: "Forest", color: #49ce95 },
                         ]: Pressable {
                             accessible-role: button;
                             height: 36px;
@@ -658,7 +689,7 @@ export component AppWindow inherits Window {
                                     height: 16px;
                                     y: 10px;
                                     border-radius: 8px;
-                                    background: @linear-gradient(180deg, choice.from 0%, choice.to 100%);
+                                    background: choice.color;
                                 }
                                 Text {
                                     text: choice.name;
@@ -736,56 +767,25 @@ export component AppWindow inherits Window {
         }
     }
 
-    if menu-open: TouchArea {
-        clicked => { menu-open = false; }
-        menu-keys := FocusScope {
-            focus-on-tab-navigation: false;
-            init => { self.focus(); }
-            key-pressed(e) => {
-                if (e.text == Key.Escape) { menu-open = false; return accept; }
-                reject
-            }
-            Rectangle {
-                x: parent.width - self.width - 132px;
-                y: 92px;
-                width: 288px;
-                height: menu.preferred-height;
-                border-radius: 16px;
-                background: Theme.bg;
-                border-width: 1px;
-                border-color: Theme.press;
-                TouchArea { }
-                menu := VerticalLayout {
-                    padding: 8px;
-                    for name[i] in games: Pressable {
-                        accessible-role: button;
-                        height: 32px;
-                        border-radius: 8px;
-                        ring-inset: 0px;
-                        label: name;
-                        on-top: true;
-                        background: self.hovered ? Theme.hover : transparent;
-                        clicked => { menu-open = false; pick-game(i); }
-                        Text {
-                            x: 12px;
-                            text: name;
-                            color: Theme.ink;
-                        }
-                    }
-                    HorizontalLayout {
-                        padding: 8px;
-                        padding-left: 12px;
-                        padding-right: 12px;
-                        Text {
-                            text: "Epic's ping servers for each region. Close to a real match, but not the exact server";
-                            font-size: 13px;
-                            color: Theme.ink3;
-                            wrap: word-wrap;
-                        }
-                    }
-                }
-            }
-        }
+    if menu-open: Menu {
+        items: shortcuts;
+        note: "Fortnite and Final Fantasy XIV only have servers close to the one you play on";
+        left: parent.width - 288px - 132px;
+        top: 92px;
+        room: parent.height - 92px - 16px;
+        close => { menu-open = false; }
+        pick(address) => { menu-open = false; pick-address(address); }
+        edit(name) => { menu-open = false; edit-address(name); }
+    }
+
+    if adapters-open: Menu {
+        items: adapters;
+        note: "DNS changes go to this adapter. Tests use the connection Windows picks";
+        left: 12px;
+        bottom: parent.height - 56px;
+        room: parent.height - 56px - 48px;
+        close => { adapters-open = false; }
+        pick(id) => { adapters-open = false; pick-adapter(id); }
     }
 
     if dialog-open: Rectangle {
@@ -802,7 +802,7 @@ export component AppWindow inherits Window {
                 padding: 24px;
                 spacing: 16px;
                 Text {
-                    text: editing == "" ? "Add DNS" : "Edit DNS";
+                    text: dialog-is-address ? (editing == "" ? "Save address" : "Edit address") : editing == "" ? "Add DNS" : "Edit DNS";
                     font-family: Theme.big;
                     font-size: 20px;
                     font-weight: 600;
@@ -815,12 +815,18 @@ export component AppWindow inherits Window {
                     accepted => { save(); }
                     escaped => { dialog-open = false; }
                 }
-                HorizontalLayout {
+                if dialog-is-address: Field {
+                    label: "Address";
+                    text <=> dialog-a;
+                    accepted => { save(); }
+                    escaped => { dialog-open = false; }
+                }
+                if !dialog-is-address: HorizontalLayout {
                     spacing: 12px;
                     Field { label: "First IPv4"; text <=> dialog-a; width: (parent.width - 12px) / 2; accepted => { save(); } escaped => { dialog-open = false; } }
                     Field { label: "Second IPv4, optional"; text <=> dialog-b; width: (parent.width - 12px) / 2; accepted => { save(); } escaped => { dialog-open = false; } }
                 }
-                HorizontalLayout {
+                if !dialog-is-address: HorizontalLayout {
                     spacing: 12px;
                     Field { label: "First IPv6, optional"; text <=> dialog-c; width: (parent.width - 12px) / 2; accepted => { save(); } escaped => { dialog-open = false; } }
                     Field { label: "Second IPv6, optional"; text <=> dialog-d; width: (parent.width - 12px) / 2; accepted => { save(); } escaped => { dialog-open = false; } }
@@ -847,7 +853,7 @@ export component AppWindow inherits Window {
                         clicked => { dialog-open = false; }
                     }
                     TextButton {
-                        text: editing == "" ? "Add DNS" : "Save";
+                        text: editing == "" && !dialog-is-address ? "Add DNS" : "Save";
                         primary: true;
                         on-top: true;
                         clicked => { save(); }

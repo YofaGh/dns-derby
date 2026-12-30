@@ -3,14 +3,17 @@
 mod output;
 
 use std::error::Error;
+use std::io::{self, IsTerminal};
 use std::net::IpAddr;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use dns_derby_core::addresses::{AddressBook, Addresses};
 use dns_derby_core::model::{Model, Network};
+use dns_derby_core::rank::Verdict;
 use dns_derby_core::run::{Event, Report, run_test};
 use dns_derby_core::servers::{DnsServer, ServerStore, StoreError};
-use dns_derby_core::target::{Target, parse_target};
+use dns_derby_core::target::Target;
 use dns_derby_core::verdict::verdict_text;
 use dns_derby_platform::{self as platform, Adapter, Change, ChangeError};
 use tokio::sync::mpsc::unbounded_channel;
@@ -29,9 +32,9 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Test an address with every DNS that is switched on
+    /// Test an address with every DNS that is switched on. In a terminal it then offers to set the best one
     Test {
-        /// A game server, website, web link or IP
+        /// A website, web link, game server or IP, or the name of a saved address or game such as "Fortnite EU"
         address: String,
         /// Print every measurement as JSON
         #[arg(long)]
@@ -105,16 +108,35 @@ async fn run(command: Command) -> Result<u8, Box<dyn Error>> {
     let store = ServerStore::open_default()?;
     match command {
         Command::Test { address, json } => {
-            let target = parse_target(&address)?;
+            let book = AddressBook::open_default()?;
+            // A damaged file must not stop a test.
+            let addresses = book.all().unwrap_or_else(|e| {
+                eprintln!("{e}");
+                Addresses::default()
+            });
+            let target = addresses.target(&address)?;
             let servers = store.all()?;
             if !servers.iter().any(|s| s.enabled) {
                 return Err("Turn on at least one DNS first, with: dns-derby enable <name>".into());
             }
-            let report = test(target, servers).await?;
+            if !json {
+                // If it can't be saved, only the shortcut in the other two programs is lost.
+                let _ = book.set_last(&target);
+            }
+            let report = test(target, servers.clone()).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
                 print_report(&report);
+                let asks = io::stdin().is_terminal() && io::stdout().is_terminal();
+                if let Some(best) = offer(&report).filter(|_| asks) {
+                    eprint!("\nSet {best} now? Windows asks for admin rights. [y/N] ");
+                    let mut answer = String::new();
+                    io::stdin().read_line(&mut answer)?;
+                    if is_yes(&answer) {
+                        set(&servers, best, None)?;
+                    }
+                }
             }
             return Ok(exit_code(&report));
         }
@@ -132,19 +154,7 @@ async fn run(command: Command) -> Result<u8, Box<dyn Error>> {
         Command::Disable { name } => store.set_enabled(&name, false)?,
         Command::Status => status(store.all()?)?,
         Command::Set { name, adapter } => {
-            let all = store.all()?;
-            let server = all.iter().find(|s| s.name.to_lowercase() == name.to_lowercase());
-            let server = server.ok_or(StoreError::NotFound)?.clone();
-            let adapter = find_adapter(adapter)?;
-            if server.v6.is_empty() {
-                eprintln!(
-                    "{} has no IPv6 address, so Windows may still use the router's IPv6 DNS.",
-                    server.name
-                );
-            }
-            platform::apply(&Change::Set { adapter: adapter.id, v4: server.v4, v6: server.v6 })?;
-            println!("{} now uses {}.", adapter.name, server.name);
-            warn_about_vpn(adapter.is_tunnel);
+            set(&store.all()?, &name, adapter)?;
         }
         Command::Restore { adapter } => {
             let adapter = find_adapter(adapter)?;
@@ -160,9 +170,34 @@ async fn run(command: Command) -> Result<u8, Box<dyn Error>> {
     Ok(0)
 }
 
+fn set(all: &[DnsServer], name: &str, adapter: Option<String>) -> Result<(), Box<dyn Error>> {
+    let server = all.iter().find(|s| s.name.to_lowercase() == name.to_lowercase());
+    let server = server.ok_or(StoreError::NotFound)?.clone();
+    let adapter = find_adapter(adapter)?;
+    if server.v6.is_empty() {
+        eprintln!("{} has no IPv6 address, so Windows may still use the router's IPv6 DNS.", server.name);
+    }
+    platform::apply(&Change::Set { adapter: adapter.id, v4: server.v4, v6: server.v6 })?;
+    println!("{} now uses {}.", adapter.name, server.name);
+    warn_about_vpn(adapter.is_tunnel);
+    Ok(())
+}
+
+/// The DNS worth setting: only a clear winner, and not while a VPN would ignore it.
+fn offer(report: &Report) -> Option<&str> {
+    match report.ranking.verdict {
+        Verdict::Best(i) if !report.through_tunnel => Some(&report.rows[i].name),
+        _ => None,
+    }
+}
+
+fn is_yes(answer: &str) -> bool {
+    matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
+}
+
 async fn test(target: Target, servers: Vec<DnsServer>) -> Result<Report, Box<dyn Error>> {
     let (tx, mut events) = unbounded_channel();
-    tokio::spawn(run_test(target, servers, tx));
+    tokio::spawn(run_test(target, servers, None, tx));
     while let Some(event) = events.recv().await {
         match event {
             Event::Started(names) if names.is_empty() => eprintln!("Pinging..."),
@@ -199,7 +234,7 @@ fn warn_about_vpn(changed_the_vpn: bool) {
 }
 
 fn status(all: Vec<DnsServer>) -> Result<(), Box<dyn Error>> {
-    let network = Network::read()?;
+    let network = Network::read(None)?;
     let model = Model::new(all, Some(network.clone()));
     println!("Adapter  {}", network.adapter.name);
     println!("DNS      {}", model.in_use_text());
@@ -221,12 +256,44 @@ fn status(all: Vec<DnsServer>) -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use clap::CommandFactory;
+    use dns_derby_core::rank::{Answer, Link, Row, rank};
 
     use super::*;
 
     #[test]
     fn arguments_are_consistent() {
         Args::command().debug_assert();
+    }
+
+    #[test]
+    fn offers_only_a_clear_winner_that_would_work() {
+        let row = |name: &str, ping: f64, is_current| Row {
+            name: name.into(),
+            is_current,
+            answer: Answer::Ok,
+            ips: vec![],
+            reply_ms: Some(10.0),
+            lookup_fail_pct: 0.0,
+            ping: Some(Link { loss_pct: 0.0, latency_ms: ping }),
+            tcp: None,
+            different_servers: false,
+            samples: vec![],
+        };
+        let report = |google: f64, through_tunnel| {
+            let rows = vec![row("Google", google, false), row("Quad9", 80.0, true)];
+            let ranking = rank(&rows, false);
+            Report { target: "x".into(), rows, ranking, interception: None, through_tunnel, ip_link: None }
+        };
+        assert_eq!(offer(&report(20.0, false)), Some("Google"));
+        assert_eq!(offer(&report(20.0, true)), None, "the VPN has its own DNS");
+        assert_eq!(offer(&report(200.0, false)), None, "the current one is best");
+        assert_eq!(offer(&report(80.0, false)), None, "no real difference");
+    }
+
+    #[test]
+    fn only_yes_is_yes() {
+        assert!(["y", "Y\r\n", " yes "].iter().all(|a| is_yes(a)));
+        assert!(["", "\n", "n", "yep", "no"].iter().all(|a| !is_yes(a)));
     }
 
     #[test]

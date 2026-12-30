@@ -6,7 +6,7 @@ use dns_derby_platform::APP_NAME;
 use serde::{Deserialize, Serialize};
 
 use crate::servers::{StoreError, config_folder, read_json, same, write_json};
-use crate::target::{Target, parse_target};
+use crate::target::{Target, TargetError, parse_target};
 
 pub struct Game {
     pub name: &'static str,
@@ -56,8 +56,22 @@ impl Addresses {
     }
 
     pub fn name_of(&self, address: &str) -> Option<&str> {
-        let address = address.trim();
-        self.shortcuts().find(|(_, a)| same(a, address)).map(|(name, _)| name)
+        self.shortcuts().nth(self.place_of(address)?).map(|(name, _)| name)
+    }
+
+    /// Whether this address is one of the saved ones.
+    pub fn is_saved(&self, address: &str) -> bool {
+        self.place_of(address).is_some_and(|i| i < self.saved.len())
+    }
+
+    fn place_of(&self, address: &str) -> Option<usize> {
+        let address = parse_target(address).ok()?.to_string();
+        self.shortcuts().position(|(_, a)| same(a, &address))
+    }
+
+    /// What to test for this text: an address, or the name of a shortcut.
+    pub fn target(&self, text: &str) -> Result<Target, TargetError> {
+        parse_target(self.address_of(text).unwrap_or(text))
     }
 
     pub fn address_of(&self, name: &str) -> Option<&str> {
@@ -67,7 +81,7 @@ impl Addresses {
 
     /// The shortcut after this address, starting over at the end.
     pub fn after(&self, address: &str) -> &str {
-        let at = self.shortcuts().position(|(_, a)| same(a, address)).map_or(0, |i| i + 1);
+        let at = self.place_of(address).map_or(0, |i| i + 1);
         let all = self.shortcuts().count();
         self.shortcuts().nth(at % all).map_or("", |(_, address)| address)
     }
@@ -178,6 +192,27 @@ mod tests {
         book.remove("home").unwrap();
         assert_eq!(book.all().unwrap().address_of("home"), None);
         assert!(book.remove("home").is_err());
+    }
+
+    #[test]
+    fn names_can_be_tested() {
+        let (_folder, book) = book();
+        book.put(None, "My server", "play.example.com:25565").unwrap();
+        let all = book.all().unwrap();
+        assert_eq!(all.target("my server").unwrap().to_string(), "play.example.com:25565");
+        assert_eq!(all.target("fortnite eu").unwrap().to_string(), GAMES[0].address);
+        assert_eq!(all.target("example.com").unwrap().to_string(), "example.com");
+        assert_eq!(all.target(""), Err(TargetError::Empty));
+        assert!(
+            all.is_saved("Play.example.com:25565") && !all.is_saved(GAMES[0].address) && !all.is_saved("")
+        );
+    }
+
+    #[test]
+    fn a_link_counts_as_its_saved_address() {
+        let (_folder, book) = book();
+        book.put(None, "Home", "https://example.com/a").unwrap();
+        assert_eq!(book.all().unwrap().name_of("https://example.com/b?c=1"), Some("Home"));
     }
 
     #[test]

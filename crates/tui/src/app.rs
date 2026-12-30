@@ -1,14 +1,18 @@
 //! What each key and each result does. No drawing and no side effects, so it can be tested.
 
+use dns_derby_core::addresses::Addresses;
 use dns_derby_core::model::{DnsChange, Model, Network};
 use dns_derby_core::run::Event;
-use dns_derby_core::servers::{DnsServer, presets};
+use dns_derby_core::servers::DnsServer;
 use dns_derby_core::target::{Target, parse_target};
 use dns_derby_platform::{Change, ChangeError};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::layout::Rect;
 
 pub enum Msg {
     Key(KeyEvent),
+    /// The left button went down at this column and row.
+    Click(u16, u16),
     Test {
         run: u64,
         event: Event,
@@ -16,8 +20,19 @@ pub enum Msg {
     Network(Option<Network>),
     /// The result of `Action::Apply` and the network after it.
     Changed(Result<(), ChangeError>, Option<Network>),
-    /// The new list after `Action::Save`, or why it wasn't saved.
-    Saved(Result<Vec<DnsServer>, String>),
+    /// The new lists after `Action::Save`, or why it wasn't saved.
+    Saved(Result<(Vec<DnsServer>, Addresses), String>),
+}
+
+/// What a click on a place does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Hit {
+    /// The same as this key.
+    Key(KeyCode),
+    /// Select this DNS.
+    Select(String),
+    /// Switch this DNS on or off.
+    Switch(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -25,6 +40,7 @@ pub enum Action {
     StartTest { run: u64, target: Target },
     Cancel,
     Apply(Change),
+    ReadNetwork,
     Save(StoreChange),
     Quit,
 }
@@ -35,6 +51,8 @@ pub enum StoreChange {
     Add(DnsServer),
     Update(String, DnsServer),
     Remove(String),
+    SaveAddress { name: String, address: String },
+    RemoveAddress(String),
 }
 
 #[derive(Debug, Clone)]
@@ -55,11 +73,18 @@ pub enum Mode {
         text: String,
         editing: Option<String>,
     },
+    /// Typing a name for the address.
+    Bookmark {
+        name: String,
+    },
 }
 
 pub struct App {
     pub model: Model,
     pub address: String,
+    pub addresses: Addresses,
+    /// What the last drawing put where. Empty once a key or click may have changed it.
+    pub spots: Vec<(Rect, Hit)>,
     pub mode: Mode,
     /// Name of the selected DNS, because the order changes.
     pub selected: String,
@@ -69,11 +94,13 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(model: Model) -> Self {
+    pub fn new(model: Model, addresses: Addresses) -> Self {
         let selected = model.items().first().map(|i| i.name.clone()).unwrap_or_default();
         Self {
             model,
-            address: presets()[0].1.into(),
+            address: addresses.last.clone(),
+            addresses,
+            spots: Vec::new(),
             mode: Mode::List,
             selected,
             note: None,
@@ -85,6 +112,7 @@ impl App {
     pub fn update(&mut self, msg: Msg) -> Option<Action> {
         match msg {
             Msg::Key(key) => return self.key(key),
+            Msg::Click(column, row) => return self.click(column, row),
             Msg::Test { run, event } => {
                 let was_running = self.model.running();
                 self.model.event(run, event);
@@ -113,6 +141,24 @@ impl App {
         self.note = Some(Note { text: text.into(), bad });
     }
 
+    fn click(&mut self, column: u16, row: u16) -> Option<Action> {
+        let spots = std::mem::take(&mut self.spots);
+        // Later ones are drawn on top.
+        let (_, hit) = spots.into_iter().rev().find(|(area, _)| area.contains((column, row).into()))?;
+        match hit {
+            Hit::Key(code) => self.key(code.into()),
+            Hit::Select(name) => {
+                self.note = None;
+                self.selected = name;
+                None
+            }
+            Hit::Switch(name) => {
+                self.selected = name;
+                self.key(KeyCode::Char(' ').into())
+            }
+        }
+    }
+
     fn key(&mut self, key: KeyEvent) -> Option<Action> {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if key.kind == KeyEventKind::Release {
@@ -126,6 +172,7 @@ impl App {
             return None;
         }
         self.note = None;
+        self.spots.clear();
         if self.model.running() {
             return self.key_while_testing(key.code);
         }
@@ -150,6 +197,17 @@ impl App {
                 }
                 None
             }
+            Mode::Bookmark { name } => {
+                match key.code {
+                    KeyCode::Enter => {
+                        let (name, address) = (name.trim().to_owned(), self.address.clone());
+                        return self.save(StoreChange::SaveAddress { name, address });
+                    }
+                    KeyCode::Esc => self.mode = Mode::List,
+                    code => edit(name, code),
+                }
+                None
+            }
         }
     }
 
@@ -170,11 +228,9 @@ impl App {
             KeyCode::Down => self.move_selection(1),
             KeyCode::Enter => return self.test(),
             KeyCode::Char('/') => self.mode = Mode::Address { before: self.address.clone() },
-            KeyCode::Char('g') => {
-                let games = presets();
-                let next = games.iter().position(|(_, host)| *host == self.address).map_or(0, |i| i + 1);
-                self.address = games[next % games.len()].1.into();
-            }
+            KeyCode::Char('g') => self.address = self.addresses.after(&self.address).into(),
+            KeyCode::Char('b') => return self.bookmark(),
+            KeyCode::Char('c') => return self.next_adapter(),
             KeyCode::Char('s') => return self.apply(DnsChange::Use(self.selected.clone())),
             KeyCode::Char('r') => return self.apply(DnsChange::Restore),
             KeyCode::Char('a') => return self.apply(DnsChange::Automatic),
@@ -200,6 +256,37 @@ impl App {
         None
     }
 
+    /// Saves the address under a name, or removes it if it is saved.
+    fn bookmark(&mut self) -> Option<Action> {
+        match self.addresses.name_of(&self.address).map(str::to_owned) {
+            Some(name) if self.addresses.is_saved(&self.address) => {
+                return self.save(StoreChange::RemoveAddress(name));
+            }
+            Some(name) => self.say(format!("This is already in the list as {name}"), false),
+            None => match parse_target(&self.address) {
+                Ok(_) => self.mode = Mode::Bookmark { name: String::new() },
+                Err(e) => self.say(e.to_string(), true),
+            },
+        }
+        None
+    }
+
+    fn next_adapter(&mut self) -> Option<Action> {
+        if self.busy.is_some() {
+            return None;
+        }
+        if let Some(network) = &self.model.network {
+            let at = network.adapters.iter().position(|a| a.id == network.adapter.id);
+            let next = network.adapters.iter().cycle().nth(at.map_or(0, |i| i + 1));
+            match next.filter(|a| a.id != network.adapter.id) {
+                Some(next) => self.model.chosen = Some(next.id.clone()),
+                None => self.say("No other adapter is connected", false),
+            }
+        }
+        // Also when there is no other one: that may have changed.
+        Some(Action::ReadNetwork)
+    }
+
     fn move_selection(&mut self, step: isize) {
         let items = self.model.items();
         let at = items.iter().position(|i| i.name == self.selected).unwrap_or(0);
@@ -210,11 +297,15 @@ impl App {
     }
 
     fn test(&mut self) -> Option<Action> {
+        if self.address.is_empty() && matches!(self.mode, Mode::List) {
+            self.mode = Mode::Address { before: String::new() };
+            return None;
+        }
         if !self.model.servers.iter().any(|s| s.enabled) {
             self.say("Turn on at least one DNS first", true);
             return None;
         }
-        match parse_target(&self.address) {
+        match self.addresses.target(&self.address) {
             Ok(target) => {
                 self.mode = Mode::List;
                 Some(Action::StartTest { run: self.model.start(), target })
@@ -264,10 +355,10 @@ impl App {
         Some(Action::Save(change))
     }
 
-    fn saved(&mut self, result: Result<Vec<DnsServer>, String>) {
+    fn saved(&mut self, result: Result<(Vec<DnsServer>, Addresses), String>) {
         let change = self.saving.take();
         match result {
-            Ok(servers) => self.model.servers = servers,
+            Ok((servers, addresses)) => (self.model.servers, self.addresses) = (servers, addresses),
             Err(why) => return self.say(why, true),
         }
         self.mode = Mode::List;
@@ -286,6 +377,8 @@ impl App {
                 self.say(format!("{name} is removed"), false);
                 self.selected = self.model.items().first().map(|i| i.name.clone()).unwrap_or_default();
             }
+            Some(StoreChange::SaveAddress { name, .. }) => self.say(format!("{name} is saved"), false),
+            Some(StoreChange::RemoveAddress(name)) => self.say(format!("{name} is removed"), false),
             Some(StoreChange::Enabled(..)) | None => {}
         }
     }

@@ -2,7 +2,6 @@
 export global Theme {
     in property <color> bg;
     in property <color> raised;
-    in property <color> field;
     in property <color> ink;
     in property <color> ink2;
     in property <color> ink3;
@@ -12,10 +11,6 @@ export global Theme {
     in property <color> on-accent;
     in property <color> button;
     in property <color> on-button;
-    in property <color> sub;
-    in property <color> sky-top;
-    in property <color> sky-middle;
-    in property <color> sky-bottom;
     in property <color> ok;
     in property <color> bad;
     in property <bool> dark;
@@ -173,44 +168,161 @@ export component Input inherits Rectangle {
     in property <string> placeholder;
     in property <bool> on-top;
     in property <length> pad: 12px;
+    in property <length> pad-right: pad;
+    in property <bool> outlined;
     in property <int> weight: 400;
     callback accepted;
     callback escaped;
     public function take-focus() { input.focus(); input.select-all(); }
     border-radius: 10px;
     background: Theme.hover;
-    border-width: input.has-focus ? 2px : 0;
-    border-color: Theme.ink;
-    clip: true;
+    border-width: input.has-focus ? 2px : outlined ? 1px : 0;
+    border-color: input.has-focus ? Theme.ink : Theme.press;
     forward-focus: input;
     if text == "": Text {
         x: pad;
-        width: parent.width - 2 * pad;
+        width: parent.width - pad - pad-right;
         text: placeholder;
-        color: Theme.sub;
+        color: Theme.ink2;
         font-size: 16px;
         overflow: elide;
         vertical-alignment: center;
     }
-    input := TextInput {
+    Rectangle {
         x: pad;
-        width: parent.width - 2 * pad;
-        height: parent.height;
-        enabled: on-top || !Ui.modal;
-        single-line: true;
-        font-size: 16px;
-        font-weight: weight;
-        color: Theme.ink;
-        selection-background-color: Theme.accent;
-        selection-foreground-color: Theme.on-accent;
-        vertical-alignment: center;
-        accessible-role: text-input;
-        accessible-label: label;
-        accepted => { root.accepted(); }
+        width: parent.width - pad - pad-right;
+        clip: true;
+        input := TextInput {
+            height: parent.height;
+            enabled: on-top || !Ui.modal;
+            single-line: true;
+            font-size: 16px;
+            font-weight: weight;
+            color: Theme.ink;
+            selection-background-color: Theme.accent;
+            selection-foreground-color: Theme.on-accent;
+            vertical-alignment: center;
+            accessible-role: text-input;
+            accessible-label: label;
+            accepted => { root.accepted(); }
+            key-pressed(e) => {
+                if (e.text == Key.Escape) { root.escaped(); return accept; }
+                reject
+            }
+        }
+    }
+}
+
+export struct MenuItem {
+    text: string,
+    // For screen readers, when the text alone isn't clear.
+    label: string,
+    // What picking it gives back.
+    value: string,
+    // A heading, which can't be picked.
+    title: bool,
+    chosen: bool,
+    editable: bool,
+}
+
+// A list over the window. Closes on Esc and on a click next to it.
+export component Menu inherits TouchArea {
+    in property <[MenuItem]> items;
+    in property <string> note;
+    in property <length> left;
+    in property <length> top;
+    // The bottom edge, for a menu that opens upwards.
+    in property <length> bottom;
+    in property <length> room;
+    callback pick(string);
+    callback edit(string);
+    callback close;
+    clicked => { close(); }
+    FocusScope {
+        focus-on-tab-navigation: false;
+        init => { self.focus(); }
         key-pressed(e) => {
-            if (e.text == Key.Escape) { root.escaped(); return accept; }
+            if (e.text == Key.Escape) { close(); return accept; }
             reject
         }
+        Rectangle {
+            x: left;
+            y: bottom > 0 ? bottom - self.height : top;
+            width: 288px;
+            height: min(list.preferred-height + 2px, room);
+            border-radius: 16px;
+            background: Theme.bg;
+            border-width: 1px;
+            border-color: Theme.press;
+            TouchArea { }
+            flick := Flickable {
+                y: 1px;
+                height: parent.height - 2px;
+                content-height: list.preferred-height;
+                list := VerticalLayout {
+                    padding: 8px;
+                    for item[i] in items: Rectangle {
+                        height: item.title && i > 0 ? 40px : 32px;
+                        if item.title: Text {
+                            x: 12px;
+                            y: parent.height - self.height - 6px;
+                            text: item.text;
+                            font-size: 13px;
+                            color: Theme.ink2;
+                        }
+                        if !item.title: pick-row := Pressable {
+                            accessible-role: button;
+                            border-radius: 8px;
+                            ring-inset: 0px;
+                            label: item.label + (item.chosen ? ", selected" : "");
+                            on-top: true;
+                            background: item.chosen ? Theme.press : self.hovered ? Theme.hover : transparent;
+                            clicked => { pick(item.value); }
+                            focused => { reveal(parent.y, parent.height); }
+                            Text {
+                                x: 12px;
+                                width: parent.width - (item.editable ? 56px : 24px);
+                                text: item.text;
+                                color: Theme.ink;
+                                overflow: elide;
+                            }
+                        }
+                        if item.editable: IconButton {
+                            x: parent.width - self.width;
+                            icon: @image-url("icons/edit.svg");
+                            label: "Edit " + item.label;
+                            on-top: true;
+                            clicked => { edit(item.text); }
+                            focused => { reveal(parent.y, parent.height); }
+                        }
+                    }
+                    if note != "": HorizontalLayout {
+                        padding: 8px;
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        Text {
+                            text: note;
+                            font-size: 13px;
+                            color: Theme.ink3;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+            if flick.content-height > flick.height: Rectangle {
+                x: parent.width - 6px;
+                width: 4px;
+                border-radius: 2px;
+                height: (parent.height - 32px) * (flick.height / flick.content-height);
+                y: 16px + (parent.height - 32px) * (-flick.content-y / flick.content-height);
+                background: Theme.press;
+            }
+        }
+    }
+    // Keeps the item with the keyboard focus in view.
+    function reveal(y: length, height: length) {
+        if (y + flick.content-y < 0) { flick.content-y = -y; }
+        if (y + height + flick.content-y > flick.height) { flick.content-y = flick.height - y - height; }
     }
 }
 

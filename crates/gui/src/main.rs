@@ -12,10 +12,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use dns_derby_core::addresses::{AddressBook, Addresses, GAMES};
 use dns_derby_core::model::{DnsChange, Item, Model, Network, apply_change};
 use dns_derby_core::rank::Verdict;
 use dns_derby_core::run::{Event, Report, run_test};
-use dns_derby_core::servers::{DnsServer, ServerStore, StoreError, presets};
+use dns_derby_core::servers::{DnsServer, ServerStore, StoreError};
 use dns_derby_core::settings::{Accent, Settings, Theme as ThemeChoice, palette};
 use dns_derby_core::target::parse_target;
 use dns_derby_core::verdict::{explain, headline, percent};
@@ -93,8 +94,12 @@ impl Update {
 struct App {
     model: Model,
     store: ServerStore,
+    book: AddressBook,
+    addresses: Addresses,
     settings: Settings,
     rows: Rc<VecModel<UiRow>>,
+    shortcuts: Rc<VecModel<MenuItem>>,
+    adapters: Rc<VecModel<MenuItem>>,
     test: Option<AbortHandle>,
     busy: Option<DnsChange>,
     note: String,
@@ -128,10 +133,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     let store = ServerStore::open_default()?;
     let (tx, mut messages) = unbounded_channel();
     let mut app = App {
-        model: Model::new(Vec::new(), Network::read().ok()),
+        model: Model::new(Vec::new(), Network::read(None).ok()),
         store,
+        book: AddressBook::open_default()?,
+        addresses: Addresses::default(),
         settings: Settings::load(),
         rows: Rc::default(),
+        shortcuts: Rc::default(),
+        adapters: Rc::default(),
         test: None,
         busy: None,
         note: String::new(),
@@ -147,12 +156,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         Ok(servers) => app.model.servers = servers,
         Err(e) => app.say(e.to_string(), true),
     }
+    match app.book.all() {
+        Ok(addresses) => app.addresses = addresses,
+        Err(e) => app.say(e.to_string(), true),
+    }
     app.look_for_update(app.settings.check_updates);
     ui.set_version(update::VERSION.into());
     ui.set_rows(ModelRc::from(app.rows.clone()));
-    ui.set_address(presets()[0].1.into());
-    let games: Vec<SharedString> = presets().iter().map(|(name, _)| (*name).into()).collect();
-    ui.set_games(ModelRc::new(VecModel::from(games)));
+    ui.set_shortcuts(ModelRc::from(app.shortcuts.clone()));
+    ui.set_adapters(ModelRc::from(app.adapters.clone()));
+    ui.set_address(app.addresses.last.as_str().into());
     let app = Rc::new(RefCell::new(app));
     app.borrow().paint(&ui);
     app.borrow().show(&ui);
@@ -299,15 +312,21 @@ impl App {
         if !self.model.servers.iter().any(|s| s.enabled) {
             return self.say("Turn on at least one DNS first", true);
         }
-        let target = match parse_target(address) {
+        let target = match self.addresses.target(address) {
             Ok(target) => target,
             Err(e) => return self.say(e.to_string(), true),
         };
+        if let Err(e) = self.book.set_last(&target) {
+            self.say(e.to_string(), true);
+        }
         self.stop_test();
         let (run, servers, tx) = (self.model.start(), self.model.servers.clone(), self.tx.clone());
+        let chosen = self.model.chosen.clone();
         let task = self.runtime.spawn(async move {
             // The network may have changed since the last test.
-            let network = tokio::task::spawn_blocking(|| Network::read().ok()).await.ok().flatten();
+            let id = chosen.clone();
+            let read = tokio::task::spawn_blocking(move || Network::read(id.as_deref()).ok());
+            let network = read.await.ok().flatten();
             let _ = tx.send(Msg::Network(network));
             let (events, mut received) = unbounded_channel();
             let forward = async {
@@ -315,7 +334,7 @@ impl App {
                     let _ = tx.send(Msg::Test { run, event });
                 }
             };
-            tokio::join!(run_test(target, servers, events), forward);
+            tokio::join!(run_test(target, servers, chosen, events), forward);
         });
         self.test = Some(task.abort_handle());
     }
@@ -333,9 +352,9 @@ impl App {
             Err(why) => return self.say(why, true),
         };
         self.busy = Some(what);
-        let tx = self.tx.clone();
+        let (tx, chosen) = (self.tx.clone(), self.model.chosen.clone());
         self.runtime.spawn_blocking(move || {
-            let (result, network) = apply_change(&change);
+            let (result, network) = apply_change(&change, chosen.as_deref());
             let _ = tx.send(Msg::Changed(result, network));
         });
     }
@@ -375,6 +394,28 @@ impl App {
         Ok(())
     }
 
+    fn read_network(&self) {
+        let (tx, chosen) = (self.tx.clone(), self.model.chosen.clone());
+        self.runtime.spawn_blocking(move || {
+            let _ = tx.send(Msg::Network(Network::read(chosen.as_deref()).ok()));
+        });
+    }
+
+    /// Saves an address, or replaces the one called `old`.
+    fn save_address(&mut self, old: &str, name: &str, address: &str) -> Result<(), StoreError> {
+        self.book.put(Some(old).filter(|old| !old.is_empty()), name, address)?;
+        self.addresses = self.book.all()?;
+        self.say(format!("{} is saved", name.trim()), false);
+        Ok(())
+    }
+
+    fn remove_address(&mut self, name: &str) -> Result<(), StoreError> {
+        self.book.remove(name)?;
+        self.addresses = self.book.all()?;
+        self.say(format!("{name} is removed"), false);
+        Ok(())
+    }
+
     fn show(&self, ui: &AppWindow) {
         let report = self.model.report();
         let (heading, detail) = words(&self.model, report.as_ref());
@@ -402,7 +443,11 @@ impl App {
         ui.set_update_later(self.later);
         ui.set_check_updates(self.settings.check_updates);
         let network = self.model.network.as_ref();
-        ui.set_adapter(network.map(|n| format!("{} uses", n.adapter.name)).unwrap_or_default().into());
+        ui.set_adapter(network.map(|n| n.adapter.name.as_str()).unwrap_or_default().into());
+        update(&self.adapters, network.map(adapter_items).unwrap_or_default());
+        let address = ui.get_address();
+        ui.set_shortcut(self.addresses.name_of(&address).unwrap_or_default().into());
+        update(&self.shortcuts, shortcut_items(&self.addresses, &address));
         ui.set_in_use(self.model.in_use_text().into());
         ui.set_can_restore(network.is_some_and(|n| n.can_restore));
         ui.set_can_automate(network.is_some_and(|n| n.by_hand));
@@ -418,7 +463,6 @@ impl App {
         theme.set_dark(dark);
         theme.set_bg(c(p.bg));
         theme.set_raised(c(p.raised));
-        theme.set_field(c(p.field));
         theme.set_ink(c(p.ink));
         theme.set_ink2(c(p.ink2));
         theme.set_ink3(c(p.ink3));
@@ -428,10 +472,6 @@ impl App {
         theme.set_on_accent(c(p.on_accent));
         theme.set_button(c(p.button));
         theme.set_on_button(c(p.on_button));
-        theme.set_sub(c(p.sub));
-        theme.set_sky_top(c(p.sky[0]));
-        theme.set_sky_middle(c(p.sky[1]));
-        theme.set_sky_bottom(c(p.sky[2]));
         theme.set_ok(c(p.ok));
         theme.set_bad(c(p.bad));
         let place = THEMES.iter().position(|t| *t == self.settings.theme);
@@ -470,7 +510,7 @@ fn words(model: &Model, report: Option<&Report>) -> (String, String) {
     }
     let Some(report) = report else {
         return (
-            "Find the best DNS for this address".into(),
+            "Find the best DNS for any address".into(),
             "Your DNS settings don't change during a test".into(),
         );
     };
@@ -540,8 +580,46 @@ fn to_row(item: &Item, report: Option<&Report>, testing: bool) -> UiRow {
     }
 }
 
+/// The address menu: the user's own first, then the games.
+fn shortcut_items(addresses: &Addresses, address: &str) -> Vec<MenuItem> {
+    let title = |text: &str| MenuItem { text: text.into(), title: true, ..MenuItem::default() };
+    let item = |text: &str, name: &str, value: &str| MenuItem {
+        text: text.into(),
+        label: name.into(),
+        value: value.into(),
+        ..MenuItem::default()
+    };
+    let mut items = vec![title("Saved")];
+    for saved in &addresses.saved {
+        items.push(MenuItem { editable: true, ..item(&saved.name, &saved.name, &saved.address) });
+    }
+    if addresses.name_of(address).is_none() && parse_target(address).is_ok() {
+        items.push(item("Save this address", "Save this address", ""));
+    }
+    if items.len() == 1 {
+        items.clear();
+    }
+    items.push(title("Fortnite"));
+    let (fortnite, others): (Vec<_>, Vec<_>) = GAMES.iter().partition(|g| g.name.starts_with("Fortnite "));
+    items.extend(fortnite.iter().map(|g| item(&g.name["Fortnite ".len()..], g.name, g.address)));
+    items.push(title("Other games"));
+    items.extend(others.iter().map(|g| item(g.name, g.name, g.address)));
+    items
+}
+
+fn adapter_items(network: &Network) -> Vec<MenuItem> {
+    let item = |a: &platform::Adapter| MenuItem {
+        text: a.name.as_str().into(),
+        label: a.name.as_str().into(),
+        value: a.id.as_str().into(),
+        chosen: a.id == network.adapter.id,
+        ..MenuItem::default()
+    };
+    network.adapters.iter().map(item).collect()
+}
+
 /// Changes only the rows that differ, so the others keep the keyboard focus and mouse.
-fn update(shown: &VecModel<UiRow>, rows: Vec<UiRow>) {
+fn update<T: Clone + PartialEq + 'static>(shown: &VecModel<T>, rows: Vec<T>) {
     while shown.row_count() > rows.len() {
         shown.remove(shown.row_count() - 1);
     }
@@ -561,6 +639,7 @@ fn wire_actions(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             let (weak, state) = (ui.as_weak(), app.clone());
             ui.$set(move |$($arg),*| {
                 let $ui = weak.unwrap();
+                #[allow(unused_mut)]
                 let mut $app = state.borrow_mut();
                 $body;
                 $app.show(&$ui);
@@ -586,32 +665,41 @@ fn wire_actions(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         Ok(()) => open_dialog(&ui, app.model.servers.iter().find(|s| s.name == name.as_str())),
         Err(why) => app.say(why, true),
     });
+    on!(on_look_for_adapters, |app, _ui| app.read_network());
+    on!(on_pick_adapter, |app, _ui, id| {
+        app.model.chosen = Some(id.into());
+        app.read_network();
+    });
+    on!(on_address_edited, |app, _ui| {});
+    on!(on_pick_address, |app, ui, address| {
+        if address.is_empty() {
+            open_address_dialog(&ui, "", &ui.get_address());
+        } else {
+            ui.set_address(address.clone());
+            app.start_test(&address);
+        }
+    });
+    on!(on_edit_address, |app, ui, name| {
+        open_address_dialog(&ui, &name, app.addresses.address_of(&name).unwrap_or_default());
+    });
     on!(on_save, |app, ui| {
+        if ui.get_dialog_is_address() {
+            let saved = app.save_address(&ui.get_editing(), &ui.get_dialog_name(), &ui.get_dialog_a());
+            close_dialog(&ui, saved);
+            return app.show(&ui);
+        }
         let ips = [ui.get_dialog_a(), ui.get_dialog_b(), ui.get_dialog_c(), ui.get_dialog_d()];
         let server = DnsServer::typed(&ui.get_dialog_name(), ips.iter().map(SharedString::as_str));
         close_dialog(&ui, server.and_then(|server| app.save(&ui.get_editing(), server)));
     });
-    on!(on_remove, |app, ui| close_dialog(&ui, app.remove(&ui.get_editing())));
+    on!(on_remove, |app, ui| {
+        let name = ui.get_editing();
+        let removed = if ui.get_dialog_is_address() { app.remove_address(&name) } else { app.remove(&name) };
+        close_dialog(&ui, removed);
+    });
 
     let weak = ui.as_weak();
     ui.on_add(move || open_dialog(&weak.unwrap(), None));
-    let (weak, state) = (ui.as_weak(), app.clone());
-    ui.on_pick_game(move |i| {
-        let ui = weak.unwrap();
-        ui.set_address(presets()[i as usize].1.into());
-        let mut app = state.borrow_mut();
-        app.start_test(&ui.get_address());
-        app.show(&ui);
-    });
-    let weak = ui.as_weak();
-    let name_game = move || {
-        let ui = weak.unwrap();
-        let address = ui.get_address();
-        let game = presets().into_iter().find(|(_, host)| *host == address.as_str());
-        ui.set_game(game.map_or("Games", |(name, _)| name).into());
-    };
-    name_game();
-    ui.on_address_edited(name_game);
 
     let (weak, state) = (ui.as_weak(), app.clone());
     ui.on_flip_theme(move || {
@@ -647,6 +735,17 @@ fn open_dialog(ui: &AppWindow, server: Option<&DnsServer>) {
     ui.set_dialog_c(v6(0).into());
     ui.set_dialog_d(v6(1).into());
     ui.set_dialog_error("".into());
+    ui.set_dialog_is_address(false);
+    ui.set_dialog_open(true);
+}
+
+/// `name` is empty for a new one.
+fn open_address_dialog(ui: &AppWindow, name: &str, address: &str) {
+    ui.set_editing(name.into());
+    ui.set_dialog_name(name.into());
+    ui.set_dialog_a(address.into());
+    ui.set_dialog_error("".into());
+    ui.set_dialog_is_address(true);
     ui.set_dialog_open(true);
 }
 
@@ -708,6 +807,7 @@ fn blend_soon(ui: &AppWindow, tries: u32) {
 
 #[cfg(test)]
 mod tests {
+    use dns_derby_core::addresses::Saved;
     use dns_derby_core::rank::{Answer, Link, Row, rank};
     use dns_derby_core::run::{Event, Report};
     use dns_derby_core::servers::builtin;
@@ -759,6 +859,20 @@ mod tests {
         assert_eq!((rows[2].ms.as_str(), rows[2].detail.as_str()), ("", "No reply"));
         assert_eq!(rows[3].detail, "Not tested yet");
         assert_eq!(rows[4].detail, "Off, skipped in tests");
+    }
+
+    #[test]
+    fn the_address_menu_starts_with_saved_ones() {
+        let texts = |items: Vec<MenuItem>| items.iter().map(|i| i.text.to_string()).collect::<Vec<_>>();
+        let mut addresses = Addresses::default();
+        assert_eq!(texts(shortcut_items(&addresses, ""))[..2], ["Fortnite", "EU"]);
+        assert_eq!(
+            texts(shortcut_items(&addresses, "example.com"))[..3],
+            ["Saved", "Save this address", "Fortnite"]
+        );
+        addresses.saved.push(Saved { name: "Home".into(), address: "example.com".into() });
+        assert_eq!(texts(shortcut_items(&addresses, "example.com"))[..3], ["Saved", "Home", "Fortnite"]);
+        assert!(shortcut_items(&addresses, "").iter().all(|i| i.title == i.value.is_empty()));
     }
 
     #[test]

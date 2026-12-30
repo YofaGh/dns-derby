@@ -3,22 +3,27 @@
 use dns_derby_core::model::Item;
 use dns_derby_core::rank::{Metric, NoVerdict, Verdict};
 use dns_derby_core::run::Report;
-use dns_derby_core::servers::{CURRENT, presets};
+use dns_derby_core::servers::CURRENT;
 use dns_derby_core::settings::Palette;
 use dns_derby_core::verdict::{explain, millis, percent};
 use ratatui::Frame;
+use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Wrap};
 
-use crate::app::{App, Mode};
+use crate::app::{App, Hit, Mode};
 
 const NAME_WIDTH: usize = 16;
 /// Everything in a row except the ping line.
 const OTHER_COLUMNS: usize = 60;
 
-pub fn draw(frame: &mut Frame, app: &App, colors: &Palette) {
+/// Also returns what a click on each place does.
+pub fn draw(frame: &mut Frame, app: &App, colors: &Palette) -> Vec<(Rect, Hit)> {
+    let mut spots = Vec::new();
+    // While typing or testing, only the hints can be clicked.
+    let listing = matches!(app.mode, Mode::List) && !app.model.running();
     let base = Style::new().fg(color(colors.ink)).bg(color(colors.bg));
     let muted = Style::new().fg(color(colors.ink3));
     let accent = Style::new().fg(color(colors.accent));
@@ -39,19 +44,27 @@ pub fn draw(frame: &mut Frame, app: &App, colors: &Palette) {
 
     let adapter = app.model.network.as_ref().map_or("", |n| &n.adapter.name);
     frame.render_widget(Line::from("DNS Derby").bold(), top);
-    let in_use = format!("{adapter}  {}", app.model.in_use_text());
-    frame.render_widget(
-        Line::styled(in_use, muted).right_aligned(),
-        Rect { x: top.x + top.width.min(9), width: top.width.saturating_sub(9), ..top },
-    );
+    let in_use = Line::styled(format!("{adapter}  {}", app.model.in_use_text()), muted);
+    let width = (in_use.width() as u16).min(top.width.saturating_sub(10));
+    let place = Rect { x: top.x + top.width - width, width, height: top.height.min(1), ..top };
+    frame.render_widget(in_use, place);
+    if listing {
+        spots.push((place, Hit::Key(KeyCode::Char('c'))));
+    }
 
     let mut line = vec!["Address  ".into(), Span::from(&app.address).bold()];
     if matches!(app.mode, Mode::Address { .. }) {
         line.push(cursor(base));
-    } else if let Some((game, _)) = presets().iter().find(|(_, host)| *host == app.address) {
-        line.push(Span::styled(format!("  {game}"), muted));
+    }
+    if app.address.is_empty() {
+        line.push(Span::styled("Game server, website, link or IP", muted));
+    } else if let Some(name) = app.addresses.name_of(&app.address).filter(|_| listing) {
+        line.push(Span::styled(format!("  {name}"), muted));
     }
     frame.render_widget(Line::from(line), address);
+    if listing {
+        spots.push((Rect { height: address.height.min(1), ..address }, Hit::Key(KeyCode::Char('/'))));
+    }
 
     let report = app.model.report();
     let (dot, title, detail) = status(app, report.as_ref(), colors);
@@ -118,20 +131,45 @@ pub fn draw(frame: &mut Frame, app: &App, colors: &Palette) {
         }
         let row = Rect { y: list.y + (i - first) as u16, height: 1, ..list };
         frame.render_widget(line, row);
+        if listing {
+            spots.push((row, Hit::Select(item.name.clone())));
+            if item.switch.is_some() {
+                let switch = Rect { x: row.x + 2, width: 3, ..row }.intersection(row);
+                spots.push((switch, Hit::Switch(item.name.clone())));
+            }
+        }
     }
 
     let message = message(app, items.get(selected), base, colors);
     frame.render_widget(Paragraph::new(message).wrap(Wrap { trim: true }), note);
-    let hints: Vec<Line> = hints(app)
-        .iter()
-        .map(|line| {
-            let spans = line.iter().flat_map(|(key, does)| {
-                [Span::styled(*key, accent).bold(), Span::styled(format!(" {does}  "), muted)]
-            });
-            Line::from_iter(spans)
-        })
-        .collect();
-    frame.render_widget(Paragraph::new(hints), keys);
+    for (line, y) in hints(app).iter().zip(keys.y..keys.bottom()) {
+        let mut x = keys.x;
+        for (key, does) in *line {
+            let hint = Line::from(vec![
+                Span::styled(*key, accent).bold(),
+                Span::styled(format!(" {does}  "), muted),
+            ]);
+            let place = Rect { x, y, width: hint.width() as u16, height: 1 }.intersection(keys);
+            x += hint.width() as u16;
+            frame.render_widget(hint, place);
+            if let Some(code) = key_code(key) {
+                spots.push((place, Hit::Key(code)));
+            }
+        }
+    }
+    spots
+}
+
+fn key_code(name: &str) -> Option<KeyCode> {
+    let mut chars = name.chars();
+    match (name, chars.next(), chars.next()) {
+        ("Enter", ..) => Some(KeyCode::Enter),
+        ("Esc", ..) => Some(KeyCode::Esc),
+        ("Del", ..) => Some(KeyCode::Delete),
+        ("Space", ..) => Some(KeyCode::Char(' ')),
+        (_, Some(key), None) => Some(KeyCode::Char(key)),
+        _ => None,
+    }
 }
 
 fn status(app: &App, report: Option<&Report>, colors: &Palette) -> (Color, String, String) {
@@ -146,7 +184,12 @@ fn status(app: &App, report: Option<&Report>, colors: &Palette) -> (Color, Strin
     }
     let Some(report) = report else {
         let detail = "Your DNS settings don't change during a test".into();
-        return (color(colors.ink3), "Press Enter to test this address".into(), detail);
+        let title = if app.address.is_empty() {
+            "Press Enter to type an address, or g for a game"
+        } else {
+            "Press Enter to test this address"
+        };
+        return (color(colors.ink3), title.into(), detail);
     };
     let dot = match report.ranking.verdict {
         Verdict::Best(_) | Verdict::KeepCurrent => colors.ok,
@@ -170,6 +213,13 @@ fn message<'a>(app: &App, selected: Option<&Item>, base: Style, colors: &Palette
             cursor(base),
         ];
         lines.push(Line::from(form));
+    }
+    if let Mode::Bookmark { name } = &app.mode {
+        lines.push(Line::from(vec![
+            "Save this address as  ".into(),
+            Span::from(name.clone()).bold(),
+            cursor(base),
+        ]));
     }
     if app.busy.is_some() {
         lines.push("Waiting for you to approve the Windows prompt".into());
@@ -195,18 +245,28 @@ fn hints(app: &App) -> [&'static [Hint]; 2] {
     match app.mode {
         _ if app.model.running() => [&[("Esc", "cancel"), ("q", "quit")], &[]],
         Mode::Address { .. } => [&[("Enter", "test"), ("Del", "clear"), ("Esc", "cancel")], &[]],
-        Mode::Form { .. } => [&[("Enter", "save"), ("Del", "clear"), ("Esc", "cancel")], &[]],
+        Mode::Form { .. } | Mode::Bookmark { .. } => {
+            [&[("Enter", "save"), ("Del", "clear"), ("Esc", "cancel")], &[]]
+        }
         Mode::List => [
             &[
                 ("Enter", "test"),
                 ("/", "address"),
-                ("g", "games"),
+                ("g", "shortcuts"),
                 ("s", "set"),
                 ("r", "restore"),
                 ("a", "automatic"),
                 ("q", "quit"),
             ],
-            &[("↑↓", "select"), ("Space", "on/off"), ("n", "add DNS"), ("e", "edit"), ("x", "remove")],
+            &[
+                ("↑↓", "select"),
+                ("Space", "on/off"),
+                ("n", "add DNS"),
+                ("e", "edit"),
+                ("x", "remove"),
+                ("b", "bookmark"),
+                ("c", "adapter"),
+            ],
         ],
     }
 }
@@ -271,7 +331,7 @@ mod tests {
 
     fn screen(app: &App, width: u16, height: u16) -> Vec<String> {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal.draw(|f| draw(f, app, &palette(Accent::Sunset, true))).unwrap();
+        terminal.draw(|f| drop(draw(f, app, &palette(Accent::Sunset, true)))).unwrap();
         let buffer = terminal.backend().buffer();
         (0..height).map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect()).collect()
     }
@@ -291,6 +351,33 @@ mod tests {
         line("61 ms lower ping");
         line("Automatic (192.168.1.1)");
         line("quit");
+    }
+
+    #[test]
+    fn a_click_lands_on_what_is_drawn_there() {
+        let mut app = app();
+        let shown = screen(&app, 80, 24);
+        let hit = |app: &mut App, text: &str| {
+            let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+            let mut spots = vec![];
+            terminal.draw(|f| spots = draw(f, app, &palette(Accent::Sunset, true))).unwrap();
+            let (y, line) = shown.iter().enumerate().find(|(_, l)| l.contains(text)).expect(text);
+            let x = line[..line.find(text).unwrap()].chars().count() as u16;
+            spots.into_iter().rev().find(|(r, _)| r.contains((x, y as u16).into())).map(|(_, hit)| hit)
+        };
+        let char = |c| Some(Hit::Key(KeyCode::Char(c)));
+        assert_eq!(hit(&mut app, "Quad9"), Some(Hit::Select("Quad9".into())));
+        assert_eq!(hit(&mut app, "[x] Quad9"), Some(Hit::Switch("Quad9".into())));
+        assert_eq!(hit(&mut app, "Enter test"), Some(Hit::Key(KeyCode::Enter)));
+        assert_eq!(hit(&mut app, "x.com"), char('/'));
+        assert_eq!(hit(&mut app, "Wi-Fi"), char('c'));
+        assert_eq!(hit(&mut app, "g shortcuts"), char('g'));
+        assert_eq!(hit(&mut app, "quit"), char('q'));
+        assert_eq!(hit(&mut app, "adapter"), char('c'));
+        assert_eq!(hit(&mut app, "DNS Derby"), None);
+        app.mode = Mode::Address { before: String::new() };
+        assert_eq!(hit(&mut app, "Quad9"), None);
+        assert_eq!(hit(&mut app, "x.com"), None);
     }
 
     #[test]

@@ -13,10 +13,12 @@ pub fn app() -> App {
         by_hand: false,
         tunnel: false,
         can_restore: true,
+        adapters: vec![],
     };
     let mut servers = builtin();
     servers.push(DnsServer::typed("Mine", ["5.5.5.5"]).unwrap());
-    App::new(Model::new(servers, Some(network)))
+    let addresses = Addresses { last: "x.com".into(), saved: vec![] };
+    App::new(Model::new(servers, Some(network)), addresses)
 }
 
 pub fn row(name: &str, ping: f64) -> Row {
@@ -149,7 +151,7 @@ fn adds_edits_and_removes() {
     a.update(Msg::Saved(Err("A DNS with this name already exists".into())));
     assert!(a.note.as_ref().unwrap().bad);
     assert!(matches!(&a.mode, Mode::Form { text, .. } if text.starts_with("My DNS")), "the text is kept");
-    a.update(Msg::Saved(Ok(builtin())));
+    a.update(Msg::Saved(Ok((builtin(), Addresses::default()))));
     assert!(matches!(a.mode, Mode::List));
 
     let mut a = app();
@@ -193,4 +195,72 @@ fn needs_one_dns_switched_on() {
     a.model.servers.iter_mut().for_each(|s| s.enabled = false);
     assert_eq!(key(&mut a, KeyCode::Enter), None);
     assert_eq!(a.note.unwrap().text, "Turn on at least one DNS first");
+}
+
+fn click(app: &mut App, hit: Hit) -> Option<Action> {
+    app.spots = vec![(Rect::new(0, 0, 80, 1), Hit::Key(KeyCode::Char('q'))), (Rect::new(5, 0, 3, 1), hit)];
+    app.update(Msg::Click(6, 0))
+}
+
+#[test]
+fn a_click_does_what_is_on_top_there() {
+    let mut a = app();
+    assert_eq!(click(&mut a, Hit::Select("Google".into())), None);
+    assert_eq!(a.selected, "Google");
+    let off = Action::Save(StoreChange::Enabled("Quad9".into(), false));
+    assert_eq!(click(&mut a, Hit::Switch("Quad9".into())), Some(off));
+    assert_eq!(a.selected, "Quad9");
+    assert!(matches!(click(&mut a, Hit::Key(KeyCode::Enter)), Some(Action::StartTest { .. })));
+    a.spots = vec![(Rect::new(0, 0, 5, 1), Hit::Key(KeyCode::Char('q')))];
+    assert_eq!(a.update(Msg::Click(5, 0)), None, "next to it");
+}
+
+#[test]
+fn a_fast_second_click_does_not_hit_what_was_there() {
+    let mut a = app();
+    click(&mut a, Hit::Key(KeyCode::Char('/')));
+    a.update(Msg::Click(6, 0));
+    assert_eq!(a.address, "x.com");
+}
+
+#[test]
+fn an_empty_address_asks_for_one() {
+    let mut a = app();
+    a.address.clear();
+    assert_eq!(key(&mut a, KeyCode::Enter), None);
+    assert!(matches!(a.mode, Mode::Address { .. }) && a.note.is_none());
+}
+
+#[test]
+fn bookmarks_an_address() {
+    let mut a = app();
+    typed(&mut a, "b");
+    typed(&mut a, "My site");
+    let save = StoreChange::SaveAddress { name: "My site".into(), address: "x.com".into() };
+    assert_eq!(key(&mut a, KeyCode::Enter), Some(Action::Save(save)));
+    let saved = vec![dns_derby_core::addresses::Saved { name: "My site".into(), address: "x.com".into() }];
+    a.update(Msg::Saved(Ok((builtin(), Addresses { last: String::new(), saved }))));
+    assert!(matches!(a.mode, Mode::List) && a.note.as_ref().unwrap().text == "My site is saved");
+    assert_eq!(typed(&mut a, "b"), [Action::Save(StoreChange::RemoveAddress("My site".into()))]);
+
+    typed(&mut a, "g");
+    assert_eq!(typed(&mut a, "b"), [], "a game is there already");
+    assert!(matches!(a.mode, Mode::List) && a.note.is_some());
+    a.address = "two words".into();
+    typed(&mut a, "b");
+    assert!(matches!(a.mode, Mode::List) && a.note.unwrap().bad);
+}
+
+#[test]
+fn goes_through_the_adapters() {
+    let mut a = app();
+    assert_eq!(typed(&mut a, "c"), [Action::ReadNetwork]);
+    assert!(a.note.is_some() && a.model.chosen.is_none());
+    let network = a.model.network.as_mut().unwrap();
+    let vpn = Adapter { id: "{2}".into(), name: "VPN".into(), index: 2, is_tunnel: true };
+    network.adapters = vec![vpn, network.adapter.clone()];
+    assert_eq!(typed(&mut a, "c"), [Action::ReadNetwork]);
+    assert_eq!(a.model.chosen.as_deref(), Some("{2}"));
+    a.busy = Some(DnsChange::Automatic);
+    assert_eq!(typed(&mut a, "c"), [], "not during a change");
 }
