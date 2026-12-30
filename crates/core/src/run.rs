@@ -14,6 +14,7 @@ use tokio::task::{JoinSet, spawn_blocking};
 use tokio::time::{MissedTickBehavior, interval};
 
 use crate::lookup::{Lookup, Reply, lookup, query};
+use crate::model::Network;
 use crate::rank::{
     Answer, Link, NoVerdict, Ranking, Row, combine_ips, mark_overlap, median, needs_confirming, rank,
 };
@@ -67,7 +68,14 @@ pub enum Event {
 }
 
 /// Tests `target` against the switched-on servers and the DNS in use. Abort the task to cancel.
-pub async fn run_test(target: Target, servers: Vec<DnsServer>, tx: UnboundedSender<Event>) {
+///
+/// `chosen` is the ID of the adapter whose DNS counts as the one in use.
+pub async fn run_test(
+    target: Target,
+    servers: Vec<DnsServer>,
+    chosen: Option<String>,
+    tx: UnboundedSender<Event>,
+) {
     // A send fails only when nobody listens any more, and then there is nobody to tell.
     let send = |event| drop(tx.send(event));
     let host = match &target.host {
@@ -79,9 +87,9 @@ pub async fn run_test(target: Target, servers: Vec<DnsServer>, tx: UnboundedSend
         Host::Name(name) => name.clone(),
     };
 
-    let (effective, through_tunnel) = spawn_blocking(|| {
-        let dns = platform::active_adapter().and_then(|a| platform::effective_dns(&a.id));
-        (dns.unwrap_or_default(), platform::route_uses_tunnel().unwrap_or(false))
+    let (effective, through_tunnel) = spawn_blocking(move || match Network::read(chosen.as_deref()) {
+        Ok(network) => (network.effective, network.tunnel),
+        Err(_) => (Vec::new(), platform::route_uses_tunnel().unwrap_or(false)),
     })
     .await
     .unwrap_or_default();

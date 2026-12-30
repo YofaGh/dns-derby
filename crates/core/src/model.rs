@@ -9,7 +9,7 @@ use crate::rank::{Row, Verdict, rank};
 use crate::run::{Event, Report, in_use};
 use crate::servers::{CURRENT, DnsServer};
 
-/// The connected adapter and its DNS.
+/// The adapter in use and its DNS.
 #[derive(Debug, Clone)]
 pub struct Network {
     pub adapter: Adapter,
@@ -17,11 +17,18 @@ pub struct Network {
     pub by_hand: bool,
     pub tunnel: bool,
     pub can_restore: bool,
+    /// The adapters the user can choose from.
+    pub adapters: Vec<Adapter>,
 }
 
 impl Network {
-    pub fn read() -> io::Result<Self> {
-        let adapter = platform::active_adapter()?;
+    /// Reads the adapter with the ID `chosen`, or the one that reaches the internet if there is no such one.
+    pub fn read(chosen: Option<&str>) -> io::Result<Self> {
+        let adapters = platform::connected_adapters()?;
+        let adapter = match adapters.iter().find(|a| Some(a.id.as_str()) == chosen) {
+            Some(adapter) => adapter.clone(),
+            None => platform::active_adapter()?,
+        };
         let set = platform::configured_dns(&adapter.id)?;
         // Without a readable backup there is nothing to restore, but the rest still works.
         let backups = platform::backups().unwrap_or_default();
@@ -31,15 +38,16 @@ impl Network {
             tunnel: platform::route_uses_tunnel().unwrap_or(false),
             can_restore: backups.contains(&adapter.id.to_uppercase()),
             adapter,
+            adapters,
         })
     }
 }
 
 /// Makes a change, unless the computer has moved to another network since it was shown. Blocks.
-pub fn apply_change(change: &Change) -> (Result<(), ChangeError>, Option<Network>) {
-    let connected = platform::active_adapter().is_ok_and(|a| a.id.eq_ignore_ascii_case(change.adapter()));
+pub fn apply_change(change: &Change, chosen: Option<&str>) -> (Result<(), ChangeError>, Option<Network>) {
+    let connected = Network::read(chosen).is_ok_and(|n| n.adapter.id.eq_ignore_ascii_case(change.adapter()));
     let result = if connected { platform::apply(change) } else { Err(ChangeError::AdapterGone) };
-    (result, Network::read().ok())
+    (result, Network::read(chosen).ok())
 }
 
 /// A change of the DNS as the user asks for it.
@@ -80,6 +88,8 @@ struct Live {
 pub struct Model {
     pub servers: Vec<DnsServer>,
     pub network: Option<Network>,
+    /// ID of the adapter the user picked. Without one, it is the one that reaches the internet.
+    pub chosen: Option<String>,
     /// The last test, and the DNS in use when it ended.
     tested: Option<(Report, Option<IpAddr>)>,
     live: Option<Live>,
@@ -237,7 +247,7 @@ impl Model {
             DnsChange::Automatic => "DNS is automatic again".into(),
         };
         let without_v6 = |name: &String| self.servers.iter().any(|s| s.name == *name && s.v6.is_empty());
-        if self.network.as_ref().is_some_and(|n| n.tunnel) {
+        if self.network.as_ref().is_some_and(|n| n.tunnel && !n.adapter.is_tunnel) {
             text += ", but it may do nothing until the VPN is off";
         } else if matches!(what, DnsChange::Use(name) if without_v6(name)) {
             text += ". It has no IPv6 address, so Windows may still use the router's IPv6 DNS";
@@ -289,6 +299,7 @@ mod tests {
             by_hand,
             tunnel: false,
             can_restore: false,
+            adapters: vec![],
         }
     }
     fn row(name: &str, ping: f64) -> Row {
@@ -327,7 +338,10 @@ mod tests {
     fn a_change_for_another_network_is_not_made() {
         // The user moved from a dock to Wi-Fi: the shown adapter isn't the connected one any more.
         let adapter = "{0A1B2C3D-0001-0203-0405-060708090A0B}".to_owned();
-        assert_eq!(apply_change(&Change::Automatic { adapter }).0, Err(ChangeError::AdapterGone));
+        let change = Change::Automatic { adapter: adapter.clone() };
+        for chosen in [None, Some(adapter.as_str())] {
+            assert_eq!(apply_change(&change, chosen).0, Err(ChangeError::AdapterGone));
+        }
     }
 
     #[test]
@@ -418,6 +432,8 @@ mod tests {
         m.network.as_mut().unwrap().tunnel = true;
         assert!(done(&m).contains("until the VPN is off"));
         assert_eq!(m.changed(&DnsChange::Use("Google".into())).matches("IPv6").count(), 0);
+        m.network.as_mut().unwrap().adapter.is_tunnel = true;
+        assert!(!done(&m).contains("VPN"), "the VPN's own DNS was changed");
     }
 
     #[test]

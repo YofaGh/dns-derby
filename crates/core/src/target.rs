@@ -50,6 +50,24 @@ impl fmt::Display for Host {
     }
 }
 
+/// Text that gives the same target again.
+impl fmt::Display for Target {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(match self.scheme {
+            Scheme::Https => "https://",
+            Scheme::Http => "http://",
+            Scheme::None => "",
+        })?;
+        match &self.host {
+            Host::Ip(IpAddr::V6(ip)) if self.scheme != Scheme::None || self.port.is_some() => {
+                write!(f, "[{ip}]")
+            }
+            host => host.fmt(f),
+        }?;
+        self.port.map_or(Ok(()), |port| write!(f, ":{port}"))
+    }
+}
+
 pub fn parse_target(input: &str) -> Result<Target, TargetError> {
     let text = input.trim();
     if text.is_empty() {
@@ -97,6 +115,17 @@ mod tests {
     fn ok(input: &str) -> Target {
         parse_target(input).unwrap()
     }
+    #[test]
+    fn its_text_gives_the_same_target() {
+        for text in
+            ["a.com", "a.com:443", "https://a.com:443", "http://1.2.3.4", "::1", "[::1]:80", "https://[::1]"]
+        {
+            assert_eq!(ok(text).to_string(), text);
+            assert_eq!(ok(&ok(text).to_string()), ok(text));
+        }
+        assert_eq!(ok("https://a.com/private?x=1").to_string(), "https://a.com");
+    }
+
     fn name(host: &str, scheme: Scheme, port: Option<u16>) -> Target {
         Target { host: Host::Name(host.into()), scheme, port }
     }

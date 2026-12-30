@@ -1,11 +1,11 @@
 //! The DNS list: built-in servers, the user's own, and which ones are switched on.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
 
 use dns_derby_platform::APP_NAME;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Name of the row for a current DNS that isn't in the list, so no entry may use it.
 pub const CURRENT: &str = "Current";
@@ -67,20 +67,6 @@ pub fn builtin() -> Vec<DnsServer> {
     BUILTIN.iter().map(server).collect()
 }
 
-/// Epic's ping hosts: they stand in for a region and are not the exact match server.
-pub fn presets() -> Vec<(&'static str, &'static str)> {
-    vec![
-        ("Fortnite EU", "ping-eu.ds.on.epicgames.com"),
-        ("Fortnite NA East", "ping-nae.ds.on.epicgames.com"),
-        ("Fortnite NA Central", "ping-nac.ds.on.epicgames.com"),
-        ("Fortnite NA West", "ping-naw.ds.on.epicgames.com"),
-        ("Fortnite Middle East", "ping-me.ds.on.epicgames.com"),
-        ("Fortnite Asia", "ping-asia.ds.on.epicgames.com"),
-        ("Fortnite Oceania", "ping-oce.ds.on.epicgames.com"),
-        ("Fortnite Brazil", "ping-br.ds.on.epicgames.com"),
-    ]
-}
-
 #[derive(Debug)]
 pub enum StoreError {
     Damaged(PathBuf),
@@ -95,13 +81,13 @@ impl fmt::Display for StoreError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Self::Damaged(path) => {
-                write!(f, "The DNS list can't be read. Fix or remove this file: {}", path.display())
+                write!(f, "This file can't be read. Fix or remove it: {}", path.display())
             }
             Self::Duplicate => write!(f, "A DNS with this name already exists"),
             Self::NotFound => write!(f, "There is no DNS with this name in the list"),
             Self::Builtin => write!(f, "Built-in DNS servers can only be switched on or off"),
             Self::BadEntry(why) => f.write_str(why),
-            Self::Io(e) => write!(f, "Couldn't read or save the DNS list: {e}"),
+            Self::Io(e) => write!(f, "Couldn't read or save your list: {e}"),
         }
     }
 }
@@ -136,9 +122,7 @@ pub struct ServerStore {
 
 impl ServerStore {
     pub fn open_default() -> Result<Self, StoreError> {
-        let dirs = directories::BaseDirs::new()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no user config folder"))?;
-        Ok(Self::at(dirs.config_dir().join(APP_NAME).join("servers.json")))
+        Ok(Self::at(config_folder()?.join(APP_NAME).join("servers.json")))
     }
 
     pub fn at(path: PathBuf) -> Self {
@@ -209,28 +193,46 @@ impl ServerStore {
     }
 
     fn load(&self) -> Result<Saved, StoreError> {
-        match fs::read(&self.path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .ok()
-                .filter(|saved: &Saved| valid(&saved.servers))
-                .ok_or_else(|| StoreError::Damaged(self.path.clone())),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Saved::default()),
-            Err(e) => Err(e.into()),
-        }
+        read_json(&self.path, |saved: &Saved| valid(&saved.servers))
     }
 
     fn save(&self, saved: &Saved) -> Result<(), StoreError> {
-        if let Some(folder) = self.path.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        // Write aside and rename, so a crash can't leave half a list.
-        let temporary = self.path.with_extension("tmp");
-        fs::write(&temporary, serde_json::to_vec_pretty(saved).map_err(io::Error::from)?)?;
-        Ok(fs::rename(&temporary, &self.path)?)
+        write_json(&self.path, saved)
     }
 }
 
-fn same(a: &str, b: &str) -> bool {
+pub(crate) fn config_folder() -> io::Result<PathBuf> {
+    let dirs = directories::BaseDirs::new();
+    let dirs = dirs.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no user config folder"))?;
+    Ok(dirs.config_dir().to_owned())
+}
+
+/// The default if there is no file yet. A damaged or invalid one is an error and stays as it is.
+pub(crate) fn read_json<T: Default + DeserializeOwned>(
+    path: &Path,
+    valid: impl Fn(&T) -> bool,
+) -> Result<T, StoreError> {
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .ok()
+            .filter(valid)
+            .ok_or_else(|| StoreError::Damaged(path.to_owned())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+pub(crate) fn write_json(path: &Path, data: &impl Serialize) -> Result<(), StoreError> {
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    // Write aside and rename, so a crash can't leave half a list.
+    let temporary = path.with_extension("tmp");
+    fs::write(&temporary, serde_json::to_vec_pretty(data).map_err(io::Error::from)?)?;
+    Ok(fs::rename(&temporary, path)?)
+}
+
+pub(crate) fn same(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 

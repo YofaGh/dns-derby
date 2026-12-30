@@ -11,7 +11,7 @@ use tokio::sync::mpsc::unbounded_channel;
 async fn run(address: &str, servers: Vec<DnsServer>) -> (Report, Duration) {
     let start = Instant::now();
     let (tx, mut rx) = unbounded_channel();
-    tokio::spawn(run_test(parse_target(address).unwrap(), servers, tx));
+    tokio::spawn(run_test(parse_target(address).unwrap(), servers, None, tx));
     while let Some(event) = rx.recv().await {
         if let Event::Finished(report) = event {
             return (report, start.elapsed());

@@ -13,12 +13,14 @@ use windows::Win32::Networking::WinSock::{
 
 use crate::Adapter;
 
+const IF_TYPE_LOOPBACK: u32 = 24;
 const IF_TYPE_PPP: u32 = 23;
 const IF_TYPE_PROP_VIRTUAL: u32 = 53;
 const IF_TYPE_TUNNEL: u32 = 131;
 
 struct Details {
     adapter: Adapter,
+    loopback: bool,
     up: bool,
     has_gateway: bool,
     metric: u32,
@@ -27,6 +29,12 @@ struct Details {
 
 pub fn adapters() -> io::Result<Vec<Adapter>> {
     Ok(details()?.into_iter().map(|d| d.adapter).collect())
+}
+
+/// The adapters that lead somewhere: with a gateway, or a VPN tunnel. Virtual machine switches have neither.
+pub fn connected_adapters() -> io::Result<Vec<Adapter>> {
+    let leads_somewhere = |d: &Details| d.up && !d.loopback && (d.has_gateway || d.adapter.is_tunnel);
+    Ok(details()?.into_iter().filter(leads_somewhere).map(|d| d.adapter).collect())
 }
 
 /// The connected adapter that reaches the internet, ignoring VPN tunnels.
@@ -113,6 +121,7 @@ unsafe fn read_list(mut next: *const IP_ADAPTER_ADDRESSES_LH) -> io::Result<Vec<
                     index: if v4_index != 0 { v4_index } else { a.Ipv6IfIndex },
                     is_tunnel: is_tunnel(a.IfType, &text(a.Description)),
                 },
+                loopback: a.IfType == IF_TYPE_LOOPBACK,
                 up: a.OperStatus == IfOperStatusUp,
                 has_gateway: !a.FirstGatewayAddress.is_null(),
                 metric: if v4_index != 0 { a.Ipv4Metric } else { a.Ipv6Metric },
