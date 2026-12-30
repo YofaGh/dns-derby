@@ -13,9 +13,12 @@ pub struct Game {
     pub address: &'static str,
 }
 
-/// Names that players of these games connect to, checked with real pings on 2026-12-30. Two only stand in for the
-/// server you play on: Fortnite has Epic's ping servers for a region, and Final Fantasy XIV its login servers.
-pub const GAMES: [Game; 16] = [
+/// Names that players of these games connect to. Each answered pings or connections on 2026-12-30. Two only stand in
+/// for the server you play on: Fortnite has Epic's ping servers for a region, and Final Fantasy XIV its login servers.
+///
+/// Leave out names that lead to different servers per region without HTTPS, such as play.cubecraft.net: a DNS that
+/// answers differently from the others could never be confirmed.
+pub const GAMES: [Game; 15] = [
     Game { name: "Fortnite EU", address: "ping-eu.ds.on.epicgames.com" },
     Game { name: "Fortnite NA East", address: "ping-nae.ds.on.epicgames.com" },
     Game { name: "Fortnite NA Central", address: "ping-nac.ds.on.epicgames.com" },
@@ -24,7 +27,6 @@ pub const GAMES: [Game; 16] = [
     Game { name: "Fortnite Asia", address: "ping-asia.ds.on.epicgames.com" },
     Game { name: "Fortnite Oceania", address: "ping-oce.ds.on.epicgames.com" },
     Game { name: "Fortnite Brazil", address: "ping-br.ds.on.epicgames.com" },
-    Game { name: "Minecraft CubeCraft", address: "play.cubecraft.net:25565" },
     Game { name: "Minecraft Hypixel", address: "mc.hypixel.net:25565" },
     Game { name: "EVE Online", address: "tranquility.servers.eveonline.com:26000" },
     Game { name: "Final Fantasy XIV Europe", address: "neolobby06.ffxiv.com" },

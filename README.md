@@ -121,7 +121,7 @@ dns-derby restore
 dns-derby auto
 ```
 
-If a test finds a winner, `dns-derby` offers to set it. In scripts it never asks. `dns-derby test <address> --json` prints every measurement, and `dns-derby help test` explains one command.
+If a test finds a winner, `dns-derby` offers to set it. It doesn't ask with `--json`, or when its input or output is redirected. `dns-derby test <address> --json` prints every measurement, and `dns-derby help test` explains one command.
 
 ## Updates
 

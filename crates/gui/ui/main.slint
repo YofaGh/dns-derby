@@ -341,7 +341,7 @@ export component AppWindow inherits Window {
                                 accessible-role: button;
                                 x: parent.width - self.width - 4px;
                                 height: 36px;
-                                width: min(shortcuts-row.preferred-width, 200px);
+                                width: min(shortcuts-row.preferred-width, 200px, parent.width * 0.35);
                                 border-radius: 8px;
                                 label: "Saved addresses and games";
                                 background: self.hovered ? Theme.hover : transparent;

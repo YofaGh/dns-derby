@@ -253,7 +253,7 @@ export component Menu inherits TouchArea {
             border-radius: 16px;
             background: Theme.bg;
             border-width: 1px;
-            border-color: Theme.press;
+            border-color: Theme.ink.with-alpha(0.3);
             TouchArea { }
             flick := Flickable {
                 y: 1px;
@@ -278,7 +278,7 @@ export component Menu inherits TouchArea {
                             on-top: true;
                             background: item.chosen ? Theme.press : self.hovered ? Theme.hover : transparent;
                             clicked => { pick(item.value); }
-                            focused => { reveal(parent.y, parent.height); }
+                            focused => { reveal(i, parent.y, parent.height); }
                             Text {
                                 x: 12px;
                                 width: parent.width - (item.editable ? 56px : 24px);
@@ -293,7 +293,7 @@ export component Menu inherits TouchArea {
                             label: "Edit " + item.label;
                             on-top: true;
                             clicked => { edit(item.text); }
-                            focused => { reveal(parent.y, parent.height); }
+                            focused => { reveal(i, parent.y, parent.height); }
                         }
                     }
                     if note != "": HorizontalLayout {
@@ -319,8 +319,9 @@ export component Menu inherits TouchArea {
             }
         }
     }
-    // Keeps the item with the keyboard focus in view.
-    function reveal(y: length, height: length) {
+    // Keeps the item with the keyboard focus in view, and the note with the last one.
+    function reveal(index: int, y: length, height: length) {
+        if (index == items.length - 1) { flick.content-y = min(0px, flick.height - flick.content-height); }
         if (y + flick.content-y < 0) { flick.content-y = -y; }
         if (y + height + flick.content-y > flick.height) { flick.content-y = flick.height - y - height; }
     }
