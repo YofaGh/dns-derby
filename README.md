@@ -17,7 +17,7 @@ It doesn't only time how fast each DNS answers. It also pings the servers each D
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/screenshot-light.png">
-    <img src="docs/screenshot-dark.png" alt="The DNS Derby window after a test of Fortnite EU. It says to keep your DNS, because every DNS that replied leads to the same ping" width="760">
+    <img src="docs/screenshot-dark.png" alt="The DNS Derby window after a test of github.com. It found no real difference: the connection is as good with every DNS that replied, and AdGuard only answers lookups quicker" width="760">
   </picture>
 </p>
 
