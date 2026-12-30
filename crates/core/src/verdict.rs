@@ -138,6 +138,7 @@ impl Answer {
             Self::Unconfirmed => "unconfirmed address",
             Self::Blocked => "blocked or invalid",
             Self::NotFound => "address not found",
+            Self::Refused => "refused to answer",
             Self::NoReply => "no reply",
             Self::Unreachable => "address doesn't respond",
         })

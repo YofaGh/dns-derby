@@ -21,6 +21,8 @@ pub enum Reply {
     /// Empty when the name exists but has no address of the requested type.
     Ips(Vec<IpAddr>),
     NotFound,
+    /// The server answered, but with an error.
+    Refused,
     Failed,
 }
 
@@ -54,13 +56,16 @@ async fn lookup_within(server: SocketAddr, host: &str, limit: Duration) -> Looku
 
     let mut ips = Vec::new();
     let mut times = Vec::new();
+    let is_failure = |reply: &Reply| matches!(reply, Reply::Refused | Reply::Failed);
+    let mut refused = warm_up == Reply::Refused;
     for sent in 0..TIMED_QUERIES {
-        if sent == 2 && times.is_empty() && warm_up == Reply::Failed {
+        if sent == 2 && times.is_empty() && is_failure(&warm_up) {
             break; // three failures in a row: this server isn't answering
         }
         let start = Instant::now();
         let reply = query(server, host, rtype, limit).await;
-        if reply == Reply::Failed {
+        if is_failure(&reply) {
+            refused |= reply == Reply::Refused;
             continue;
         }
         times.push(start.elapsed().as_secs_f64() * 1000.0);
@@ -78,6 +83,7 @@ async fn lookup_within(server: SocketAddr, host: &str, limit: Duration) -> Looku
     let reply = match (ips.is_empty(), times.is_empty()) {
         (false, _) => Reply::Ips(ips),
         (true, false) => Reply::NotFound,
+        (true, true) if refused => Reply::Refused,
         (true, true) => Reply::Failed,
     };
     Lookup { reply, median_ms: median(times), fail_pct }
@@ -132,7 +138,7 @@ fn read_reply(message: &Message) -> Reply {
     match message.metadata.response_code {
         ResponseCode::NoError => Reply::Ips(message.answers.iter().filter_map(ip_of).collect()),
         ResponseCode::NXDomain => Reply::NotFound,
-        _ => Reply::Failed,
+        _ => Reply::Refused,
     }
 }
 
@@ -218,7 +224,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn refusal_is_a_failure() {
+    async fn refusal_is_told_apart_from_silence() {
         let server = fake(|_, q| {
             let mut reply = answer(q, vec![]);
             reply.metadata.response_code = ResponseCode::Refused;
@@ -227,7 +233,7 @@ mod tests {
         .await;
         assert_eq!(
             lookup(server, HOST).await,
-            Lookup { reply: Reply::Failed, median_ms: None, fail_pct: 100.0 }
+            Lookup { reply: Reply::Refused, median_ms: None, fail_pct: 100.0 }
         );
     }
 

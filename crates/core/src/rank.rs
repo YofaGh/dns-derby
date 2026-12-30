@@ -21,6 +21,8 @@ pub enum Answer {
     /// Only non-public or invalid addresses.
     Blocked,
     NotFound,
+    /// The DNS answered with an error.
+    Refused,
     NoReply,
     /// The IPs answer neither ping nor TCP.
     Unreachable,
@@ -164,6 +166,8 @@ fn why_nothing(rows: &[Row]) -> NoVerdict {
         NoVerdict::NothingUsable
     } else if any(&[Answer::NotFound]) {
         NoVerdict::NameNotFound
+    } else if any(&[Answer::Refused]) {
+        NoVerdict::NothingUsable
     } else {
         NoVerdict::NoDnsReachable
     }
@@ -341,6 +345,8 @@ mod tests {
         assert_eq!((r.verdict, r.order, r.top), (Verdict::None(NoVerdict::Intercepted), vec![0, 1], 0));
         assert_eq!(verdict(&rows(&[NoReply, NotFound])), Verdict::None(NoVerdict::NameNotFound));
         assert_eq!(verdict(&rows(&[NoReply, NoReply])), Verdict::None(NoVerdict::NoDnsReachable));
+        assert_eq!(verdict(&rows(&[Refused, NoReply])), Verdict::None(NoVerdict::NothingUsable));
+        assert_eq!(verdict(&rows(&[NotFound, Refused])), Verdict::None(NoVerdict::NameNotFound));
         assert_eq!(verdict(&rows(&[Blocked, Blocked])), Verdict::None(NoVerdict::NothingUsable));
         assert_eq!(verdict(&rows(&[NotFound, Blocked])), Verdict::None(NoVerdict::NothingUsable));
         assert_eq!(verdict(&rows(&[NotFound, Unconfirmed])), Verdict::None(NoVerdict::NothingUsable));

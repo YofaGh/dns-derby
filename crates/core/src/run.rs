@@ -27,6 +27,8 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 const PINGS: usize = 20;
 const PING_INTERVAL: Duration = Duration::from_millis(200);
 const PING_TIMEOUT: Duration = Duration::from_secs(1);
+/// An address that never answers this many pings gets no more of them.
+const SILENT_AFTER: usize = 5;
 const IPS_AT_ONCE: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -232,6 +234,7 @@ fn row_status(reply: Reply) -> (Answer, Vec<IpAddr>) {
             (if public.is_empty() { Answer::Blocked } else { Answer::Ok }, public)
         }
         Reply::NotFound => (Answer::NotFound, Vec::new()),
+        Reply::Refused => (Answer::Refused, Vec::new()),
         Reply::Failed => (Answer::NoReply, Vec::new()),
     }
 }
@@ -325,8 +328,15 @@ async fn ping_many(ip: IpAddr, on_ping: impl Fn(Option<f64>)) -> Vec<Option<f64>
         let ms = ping_once(ip).await;
         on_ping(ms);
         samples.push(ms);
+        if silent(&samples) {
+            break;
+        }
     }
     samples
+}
+
+fn silent(samples: &[Option<f64>]) -> bool {
+    samples.len() >= SILENT_AFTER && samples.iter().all(Option::is_none)
 }
 
 /// `None` if there was no reply at all: that says "doesn't answer ping", not "100% loss".
@@ -383,6 +393,14 @@ mod tests {
         assert_eq!(status(&["10.0.0.1", "1.1.1.1"]), (Answer::Ok, vec![ip("1.1.1.1")]));
         assert_eq!(row_status(Reply::NotFound), (Answer::NotFound, vec![]));
         assert_eq!(row_status(Reply::Failed), (Answer::NoReply, vec![]));
+        assert_eq!(row_status(Reply::Refused), (Answer::Refused, vec![]));
+    }
+
+    #[test]
+    fn gives_up_on_a_silent_address_only() {
+        assert!(!silent(&[None; 4]));
+        assert!(silent(&[None; 5]));
+        assert!(!silent(&[Some(9.0), None, None, None, None, None]));
     }
 
     #[test]
