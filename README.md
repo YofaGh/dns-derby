@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.png" alt="DNS Derby: find the best DNS for your game server" width="100%">
+  <img src="docs/banner.png" alt="DNS Derby: find the best DNS for any address" width="100%">
 </p>
 
 <p align="center">
@@ -10,9 +10,9 @@
   <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20or%20Apache%202.0-blue" alt="MIT or Apache 2.0 license"></a>
 </p>
 
-Give it a game server, website, link or IP. DNS Derby tests **that address** through every DNS server on your list and tells you which one to use, or that changing your DNS won't help.
+Give it a website, link, game server or IP. DNS Derby tests **that address** through every DNS server on your list and tells you which one to use, or that changing your DNS won't help.
 
-It doesn't only time how fast each DNS answers. It also pings the servers each DNS sends you to, because that's the connection you play on.
+It doesn't only time how fast each DNS answers. It also pings the servers each DNS sends you to, because that's the connection you actually use.
 
 <p align="center">
   <picture>
@@ -23,13 +23,15 @@ It doesn't only time how fast each DNS answers. It also pings the servers each D
 
 ## Features
 
-- **Tests your address**, not a random one. Eight Fortnite regions are one click away.
+- **Tests your address**, not a random one: a website, a link, a game server or an IP.
+- **Shortcuts.** Save the addresses you test often under a name. Servers of Fortnite, Minecraft, EVE Online, Final Fantasy XIV and Old School RuneScape are already there.
 - **Honest results.** Differences too small to matter count as equal. If your current DNS is already as good as the rest, it tells you to keep it.
 - **Notices VPNs and proxies** that answer in place of the real servers, and warns you instead of naming a winner.
 - **Doubts odd answers.** A DNS that sends you somewhere else than the others can't win until that place proves it belongs to your address.
 - **Sets the DNS for you**, and can put back what you had before or go back to automatic.
+- **Your choice of adapter.** Set the DNS of your Wi-Fi, your Ethernet or a VPN.
 - **Your own list.** Cloudflare, Google, Quad9, OpenDNS and AdGuard are built in. Add your own, with IPv4 and IPv6, and switch any of them off for tests.
-- **Three programs, one list.** A window, a terminal version and a command line share the same servers.
+- **Three programs, one list.** A window, a terminal version and a command line share the same DNS servers and saved addresses.
 - **Light, dark or auto theme** and five accent colors.
 - **No accounts, ads or tracking.** See [Privacy](#privacy).
 
@@ -66,11 +68,13 @@ Then remove DNS Derby in **Windows Settings → Apps**, or, if you used the one 
 ## Quick start
 
 1. Turn off your VPN or proxy.
-2. Open DNS Derby and type an address, or pick a Fortnite region.
+2. Open DNS Derby and type an address such as `github.com`, or pick one from **Shortcuts**.
 3. Click **Test** and wait about 10 seconds. Your DNS doesn't change during a test.
 4. If there's a winner, click **Set** next to its name. Windows asks for admin rights.
 
 Changed your mind? **Restore previous** puts back what you had before DNS Derby changed it, and **Automatic** goes back to the DNS your router gives you.
+
+To keep an address, open **Shortcuts** and choose **Save this address**. To change the DNS of another network adapter, click the adapter's name at the bottom left.
 
 ## How it decides
 
@@ -93,17 +97,21 @@ DNS turns a name into an IP address. It has no part in the traffic of your match
 
 **Limits worth knowing:**
 
-- The Fortnite entries are Epic's ping servers for each region. They are close to a real match, but not the exact server you play on.
+- The Fortnite entries are Epic's ping servers for each region, and the Final Fantasy XIV ones are login servers. They are close to the server you play on, but not exactly it.
+- The two Old School RuneScape entries are only worlds 301 and 302. For another world, type its address.
 - A test shows one moment. If the result matters to you, test again at the time you usually play.
 - With a VPN on, results are faked or only true for the connection through it. DNS Derby warns you when it notices one.
-- It changes the DNS of the network you're connected with. Another one, like Ethernet instead of Wi-Fi, keeps its own.
+- It changes the DNS of one network adapter: the one that connects you to the internet, unless you choose another. The others keep their own. Tests always use the connection Windows picks.
 
 ## In the terminal
 
-`dns-derby-tui` does the same in a terminal, and shows its keys at the bottom. `dns-derby` runs single commands, for scripts:
+`dns-derby-tui` does the same in a terminal. It shows its keys at the bottom, and you can click them, the DNS servers and their switches too. To select text with the mouse, hold Shift.
+
+`dns-derby` runs single commands:
 
 ```powershell
-dns-derby test ping-eu.ds.on.epicgames.com
+dns-derby test github.com
+dns-derby test "Fortnite EU"
 dns-derby list
 dns-derby add "My DNS" 9.9.9.10 149.112.112.10
 dns-derby disable Google
@@ -113,7 +121,7 @@ dns-derby restore
 dns-derby auto
 ```
 
-`dns-derby help test` explains one command. `dns-derby test <address> --json` prints every measurement.
+If a test finds a winner, `dns-derby` offers to set it. In scripts it never asks. `dns-derby test <address> --json` prints every measurement, and `dns-derby help test` explains one command.
 
 ## Updates
 
@@ -129,7 +137,7 @@ DNS Derby has no accounts, ads or tracking. This is what it sends:
 - **To notice a VPN** that fakes answers, a test also asks 192.0.2.1, an address that nobody owns.
 - **To find updates**, the window asks GitHub for the number of the newest version.
 
-Your own DNS entries and settings stay in `%APPDATA%\dns-derby`, and the backup for undoing in `%ProgramData%\dns-derby`.
+Your own DNS entries, settings, saved addresses and the last address you tested stay in `%APPDATA%\dns-derby`. Of a link, only the website is kept, never the page. The backup for undoing is in `%ProgramData%\dns-derby`.
 
 ## If your internet stops working
 
@@ -164,4 +172,4 @@ GitHub Actions checks that the tag matches `Cargo.toml`, runs the tests, and tri
 
 The code is under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), your choice. The window uses [Slint](https://slint.dev) under GPL 3.0, so `dns-derby-gui.exe` as a whole is under the [GPL 3.0](crates/gui/LICENSE-GPL-3.0.txt). The fonts Figtree and Unbounded are under the SIL Open Font License 1.1.
 
-Not affiliated with Epic Games.
+Not affiliated with the makers of the games it lists.
