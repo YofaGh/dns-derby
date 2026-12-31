@@ -3,6 +3,8 @@
 use crate::rank::{Answer, Link, Metric, NoVerdict, Row, Verdict};
 use crate::run::{Interception, Report};
 
+const SAME_SERVERS: &str = "Every DNS that replied leads to the same servers, so your ping won't change.";
+
 /// The result in a few words, for a big heading.
 pub fn headline(report: &Report) -> String {
     match report.ranking.verdict {
@@ -37,8 +39,12 @@ fn explain_verdict(report: &Report) -> (String, String) {
     let (target, name) = (&report.target, |i: usize| &report.rows[i].name);
     let (title, detail) = match report.ranking.verdict {
         Verdict::Best(i) => return (format!("Best for {target}: {}", name(i)), gain(report, i)),
+        Verdict::KeepCurrent if same_servers(report) => ("Keep your current DNS", SAME_SERVERS.into()),
         Verdict::KeepCurrent => {
             ("Keep your current DNS", format!("Nothing else gives you a better connection to {target}."))
+        }
+        Verdict::NoRealDifference { quickest } if same_servers(report) => {
+            ("No real difference", format!("{SAME_SERVERS} {} only answers lookups quicker.", name(quickest)))
         }
         Verdict::NoRealDifference { quickest } => (
             "No real difference",
@@ -87,6 +93,15 @@ fn explain_verdict(report: &Report) -> (String, String) {
 pub fn verdict_text(report: &Report) -> String {
     let (title, detail) = explain(report);
     format!("{title}. {detail}").trim_end().to_owned()
+}
+
+/// Whether every usable DNS gave exactly the same addresses, so that none of them can change the ping.
+fn same_servers(report: &Report) -> bool {
+    let mut usable = report.rows.iter().filter(|r| r.answer == Answer::Ok).map(|r| &r.ips);
+    let first = usable.next();
+    first.is_some_and(|ips| !ips.is_empty())
+        && usable.clone().count() > 0
+        && usable.all(|ips| Some(ips) == first)
 }
 
 /// What the winner improves over the DNS in use.
@@ -207,6 +222,22 @@ mod tests {
         assert!(none(NoVerdict::NameNotFound).contains("doesn't exist"));
         assert!(none(NoVerdict::NoDnsReachable).contains("couldn't reach any DNS server"));
         assert!(!none(NoVerdict::NothingUsable).is_empty());
+    }
+
+    #[test]
+    fn says_why_every_ping_is_the_same() {
+        let with = |verdict, second: &str| {
+            text(verdict, |r| {
+                r.rows[0].ips = vec!["1.1.1.1".parse().unwrap()];
+                r.rows[1].ips = vec![second.parse().unwrap()];
+            })
+        };
+        for verdict in [Verdict::KeepCurrent, Verdict::NoRealDifference { quickest: 1 }] {
+            assert!(with(verdict, "1.1.1.1").contains("leads to the same servers"));
+            assert!(!with(verdict, "2.2.2.2").contains("leads to the same servers"));
+        }
+        let quicker = with(Verdict::NoRealDifference { quickest: 1 }, "1.1.1.1");
+        assert!(quicker.ends_with("B only answers lookups quicker."), "{quicker}");
     }
 
     #[test]

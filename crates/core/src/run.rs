@@ -6,14 +6,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dns_derby_platform as platform;
-use hickory_proto::rr::RecordType;
 use serde::Serialize;
 use tokio::sync::Semaphore;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::{JoinSet, spawn_blocking};
 use tokio::time::{MissedTickBehavior, interval};
 
-use crate::lookup::{Lookup, Reply, lookup, query};
+use crate::lookup::{Lookup, Reply, answered, lookup};
 use crate::model::Network;
 use crate::rank::{
     Answer, Link, NoVerdict, Ranking, Row, combine_ips, mark_overlap, median, needs_confirming, rank,
@@ -24,7 +23,6 @@ use crate::verify::{is_public, tcp_link, tls_valid};
 
 /// Reserved for documentation, so nothing may answer here. If something does, results are faked.
 const NOBODY: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 1));
-const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 const PINGS: usize = 20;
 const PING_INTERVAL: Duration = Duration::from_millis(200);
 const PING_TIMEOUT: Duration = Duration::from_secs(1);
@@ -96,8 +94,7 @@ pub async fn run_test(
     let servers = to_test(servers, &effective);
     send(Event::Started(servers.iter().map(|(s, _)| s.name.clone()).collect()));
 
-    let interception = probe(through_tunnel).await;
-
+    let probing = tokio::spawn(probe(through_tunnel));
     let mut lookups = JoinSet::new();
     for (row, (server, _)) in servers.iter().enumerate() {
         let (address, host) = ((address(server), 53).into(), host.clone());
@@ -110,6 +107,7 @@ pub async fn run_test(
             found[row] = Some(result);
         }
     }
+    let interception = probing.await.ok().flatten();
     let mut rows: Vec<Row> =
         servers.into_iter().zip(found).map(|((s, current), l)| new_row(s, current, l)).collect();
 
@@ -162,11 +160,8 @@ pub async fn run_test(
 
 /// Whether something on the way answers in place of the real servers.
 async fn probe(tunnel: bool) -> Option<Interception> {
-    let (dns, ping) = tokio::join!(
-        query((NOBODY, 53).into(), "example.com", RecordType::A, PROBE_TIMEOUT),
-        ping_once(NOBODY)
-    );
-    interception(dns != Reply::Failed, ping.is_some(), tunnel)
+    let (dns, ping) = tokio::join!(answered((NOBODY, 53).into()), ping_once(NOBODY));
+    interception(dns, ping.is_some(), tunnel)
 }
 
 async fn test_ip(ip: IpAddr, target: &Target) -> Report {

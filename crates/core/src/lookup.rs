@@ -41,6 +41,11 @@ pub async fn query(server: SocketAddr, host: &str, rtype: RecordType, limit: Dur
     }
 }
 
+/// Whether anything at all comes back from `server`, given as long as a real lookup gets.
+pub async fn answered(server: SocketAddr) -> bool {
+    query(server, "example.com", RecordType::A, TIMEOUT).await != Reply::Failed
+}
+
 /// A discarded warm-up query, then five timed ones. IPv6 addresses are used only if there are no IPv4 ones.
 pub async fn lookup(server: SocketAddr, host: &str) -> Lookup {
     lookup_within(server, host, TIMEOUT).await
@@ -191,6 +196,20 @@ mod tests {
     }
     fn ips(last: &[u8]) -> Reply {
         Reply::Ips(last.iter().map(|n| IpAddr::from([1, 2, 3, *n])).collect())
+    }
+
+    #[tokio::test]
+    async fn a_slow_answer_still_counts_as_one() {
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let server = socket.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut buffer = [0; 1500];
+            let (size, from) = socket.recv_from(&mut buffer).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+            let reply = answer(&Message::from_vec(&buffer[..size]).unwrap(), vec![a(4)]);
+            socket.send_to(&reply.to_vec().unwrap(), from).await.unwrap();
+        });
+        assert!(answered(server).await);
     }
 
     #[tokio::test]
